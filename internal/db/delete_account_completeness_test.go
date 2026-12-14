@@ -154,6 +154,8 @@ func assertAccountErasureLeavesNoUserScopedRows(t *testing.T, database *gorm.DB)
 	seed := []any{
 		&models.DailyLog{UserID: user.ID, Date: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), IsPeriod: true},
 		&models.SymptomType{UserID: user.ID, Name: "custom", Color: "#AABBCC"},
+		&models.APIKey{UserID: user.ID, Name: "erasure", KeyHash: "erasure-key-hash", Scope: "read", CreatedAt: time.Now().UTC()},
+		&models.DayTombstone{UserID: user.ID, Date: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), DeletedAt: time.Now().UTC()},
 		&models.RegisterPickupToken{Nonce: "nonce-1", UserID: user.ID, ExpiresAt: time.Now().Add(time.Hour).UTC(), CreatedAt: time.Now().UTC()},
 		&models.OIDCIdentity{UserID: user.ID, Issuer: "https://idp.example.com", Subject: "subject-1", CreatedAt: time.Now().UTC()},
 		// oidc_logout_states: a row minted for this owner carries user_id and is
@@ -272,6 +274,8 @@ func TestDeleteAccountAndRelatedDataRollsBackOnChildDeleteError(t *testing.T) {
 			for _, row := range []any{
 				&models.DailyLog{UserID: user.ID, Date: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), IsPeriod: true},
 				&models.SymptomType{UserID: user.ID, Name: "custom", Color: "#AABBCC"},
+				&models.APIKey{UserID: user.ID, Name: "erasure", KeyHash: "erasure-key-hash", Scope: "read", CreatedAt: time.Now().UTC()},
+				&models.DayTombstone{UserID: user.ID, Date: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), DeletedAt: time.Now().UTC()},
 				&models.RegisterPickupToken{Nonce: "nonce-" + tc.dropTable, UserID: user.ID, ExpiresAt: time.Now().Add(time.Hour).UTC(), CreatedAt: time.Now().UTC()},
 				&models.OIDCIdentity{UserID: user.ID, Issuer: "https://idp.example.com", Subject: "subject-" + tc.dropTable, CreatedAt: time.Now().UTC()},
 				&models.OIDCLogoutState{SessionID: "sess-" + tc.dropTable, UserID: user.ID, EndSessionEndpoint: "https://idp.example.com/logout", IDTokenHint: "hint", ExpiresAt: time.Now().Add(time.Hour).UTC()},

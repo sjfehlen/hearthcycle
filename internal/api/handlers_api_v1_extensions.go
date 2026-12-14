@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"github.com/sjfehlen/hearthcycle/internal/httpx"
 	"log"
 	"strings"
 	"time"
@@ -222,12 +223,13 @@ func (handler *Handler) NotifyDayChanges(c fiber.Ctx) error {
 // key's name; a web-app write clears the label. A deleted day has no row left
 // to stamp.
 func (handler *Handler) recordDaySource(c fiber.Ctx) {
-	if handler.changeFeedService == nil || c.Method() == fiber.MethodDelete && !strings.HasSuffix(c.Path(), "/cycle-start") {
+	path := httpx.RoutingNormalizedPath(c.Path())
+	if handler.changeFeedService == nil || c.Method() == fiber.MethodDelete && !strings.HasSuffix(path, "/cycle-start") {
 		return
 	}
 	// The group middleware runs before the route's own parameters are bound,
 	// so the date is read off the path: /api/v1/days/{date}[/cycle-start].
-	rest, isDay := strings.CutPrefix(c.Path(), "/api/v1/days/")
+	rest, isDay := strings.CutPrefix(path, "/api/v1/days/")
 	if !isDay {
 		return
 	}

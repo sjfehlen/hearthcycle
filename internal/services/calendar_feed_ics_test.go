@@ -135,7 +135,7 @@ func assertNeutralSummaries(t *testing.T, body string) {
 			continue
 		}
 		sawSummary = true
-		if line != "SUMMARY:Ovumcy: reminder (estimate)" {
+		if line != "SUMMARY:HearthCycle: reminder (estimate)" {
 			t.Fatalf("SUMMARY is not the fixed neutral label: %q", line)
 		}
 		for _, token := range leakyTokens {

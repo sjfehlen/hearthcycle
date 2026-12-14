@@ -104,6 +104,7 @@ func TestGetDayWithoutRecordAnswersTheDocumentedPlaceholder(t *testing.T) {
 			"pregnancy_test":    `"none"`,
 			"mood":              `0`,
 			"notes":             `""`,
+			"changed_by":        `""`,
 			"cycle_factor_keys": `[]`,
 			"symptom_ids":       `[]`,
 			"created_at":        `"0001-01-01T00:00:00Z"`,

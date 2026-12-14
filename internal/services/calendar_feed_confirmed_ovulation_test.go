@@ -72,7 +72,7 @@ func TestCalendarFeedPublishesTheConfirmedDayOnceTheCycleIsOverdue(t *testing.T)
 	for _, want := range []string{
 		"DTSTART;VALUE=DATE:20260311",
 		"DTEND;VALUE=DATE:20260312",
-		"SUMMARY:Ovumcy: reminder (estimate)",
+		"SUMMARY:HearthCycle: reminder (estimate)",
 		// The prefix only: the full line is folded at 75 octets.
 		"DESCRIPTION:Predictions are estimates",
 	} {

@@ -91,7 +91,7 @@
         <input type="hidden" name="day_form_account" value="{{.DayFormAccount}}">
         <label class="block text-sm">
           <span class="field-label">{{t .Messages "settings.change_webhook.url_label"}}</span>
-          <input type="url" name="change_webhook_url" autocomplete="off" class="input mt-1 w-full" placeholder="http://homeassistant.local:8123/api/webhook/…">
+          <input type="url" name="change_webhook_url" autocomplete="off" class="input mt-1 w-full" placeholder="{{t .Messages "settings.change_webhook.url_placeholder"}}">
         </label>
         <div class="settings-form-actions">
           <button type="submit" class="btn-secondary">{{t .Messages "settings.change_webhook.save"}}</button>

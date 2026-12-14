@@ -79,7 +79,11 @@ func accountFingerprint(t *testing.T, database *gorm.DB, userID uint) string {
 	if err := database.Table("symptom_types").Where("user_id = ?", userID).Order("id").Find(&symptoms).Error; err != nil {
 		t.Fatalf("load symptoms of user %d: %v", userID, err)
 	}
-	return fmt.Sprint(user, symptoms)
+	var apiKeys []map[string]any
+	if err := database.Table("api_keys").Where("user_id = ?", userID).Order("id").Find(&apiKeys).Error; err != nil {
+		t.Fatalf("load api keys of user %d: %v", userID, err)
+	}
+	return fmt.Sprint(user, symptoms, apiKeys)
 }
 
 // boundFormRequest is a form write as a rendered page sends it (HTMX, the
@@ -141,6 +145,37 @@ func symptomCase(database *gorm.DB, userID uint, route, shape string, archived b
 	write.request = func(t *testing.T, cookie, binding string, page bool, seq int) *http.Request {
 		path := strings.ReplaceAll(pattern, ":id", fmt.Sprint(customSymptomIDOf(t, database, userID, archived)))
 		return boundFormRequest(method, path, form(seq), cookie, binding, page)
+	}
+	return write
+}
+
+// apiKeyRevokeOneCase revokes one named key. Its prepare step mints a key
+// when the account holds none (the revoke-all case before it removes them), so
+// the positive control has a key to take away.
+func apiKeyRevokeOneCase(database *gorm.DB, userID uint) settingsWriteCase {
+	write := formCase("DELETE /api/v1/users/current/api-key/:id", "the revoke form of one API key", func(int) url.Values {
+		return url.Values{}
+	})
+	write.prepare = func(t *testing.T, database *gorm.DB, userID uint) {
+		t.Helper()
+		var count int64
+		if err := database.Table("api_keys").Where("user_id = ?", userID).Count(&count).Error; err != nil {
+			t.Fatalf("count api keys of user %d: %v", userID, err)
+		}
+		if count > 0 {
+			return
+		}
+		key := models.APIKey{UserID: userID, Name: "Stale tab", KeyHash: fmt.Sprintf("stale-tab-%d-%d", userID, time.Now().UnixNano()), Scope: "read", CreatedAt: time.Now().UTC()}
+		if err := database.Create(&key).Error; err != nil {
+			t.Fatalf("seed an api key of user %d: %v", userID, err)
+		}
+	}
+	write.request = func(t *testing.T, cookie, binding string, page bool, seq int) *http.Request {
+		var key models.APIKey
+		if err := database.Where("user_id = ?", userID).Order("id").First(&key).Error; err != nil {
+			t.Fatalf("find an api key of user %d: %v", userID, err)
+		}
+		return boundFormRequest(http.MethodDelete, fmt.Sprintf("/api/v1/users/current/api-key/%d", key.ID), url.Values{}, cookie, binding, page)
 	}
 	return write
 }
@@ -267,6 +302,13 @@ func settingsWriteCases(fixture dayFormAccountFixture) []settingsWriteCase {
 			return url.Values{"scope": {"read"}}
 		}),
 		formCase("DELETE /api/v1/users/current/api-key", "the API key revocation", func(int) url.Values {
+			return url.Values{}
+		}),
+		apiKeyRevokeOneCase(database, user.ID),
+		formCase("POST /api/v1/users/current/change-webhook", "the change webhook form", func(int) url.Values {
+			return url.Values{"change_webhook_url": {"https://hooks.example.test/stale-tab"}}
+		}),
+		formCase("DELETE /api/v1/users/current/change-webhook", "the change webhook removal", func(int) url.Values {
 			return url.Values{}
 		}),
 		formCase("POST /api/v1/symptoms", "the new symptom form", func(seq int) url.Values {
@@ -631,6 +673,7 @@ func TestEveryRenderedSettingsWriteCarriesTheAccountBinding(t *testing.T) {
 	}{
 		{http.MethodPost, "/api/v1/users/current/webhook", url.Values{"webhook_url": {"https://ntfy.example.test/markup"}, "webhook_enabled": {"true"}, "webhook_notify_period": {"true"}}},
 		{http.MethodPost, "/api/v1/users/current/api-key", url.Values{"scope": {"read"}}},
+		{http.MethodPost, "/api/v1/users/current/change-webhook", url.Values{"change_webhook_url": {"https://hooks.example.test/markup"}}},
 		{http.MethodPut, "/api/v1/users/current/pregnancy", url.Values{"due_date": {time.Now().UTC().AddDate(0, 0, 150).Format("2006-01-02")}}},
 		{http.MethodPost, "/api/v1/symptoms", url.Values{"name": {"Markup active"}, "icon": {"✨"}}},
 		{http.MethodPost, "/api/v1/symptoms", url.Values{"name": {"Markup archived"}, "icon": {"✨"}}},

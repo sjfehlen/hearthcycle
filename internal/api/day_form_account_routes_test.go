@@ -176,8 +176,18 @@ func TestEveryDayWriteRouteRefusesAPageFromAnotherAccount(t *testing.T) {
 		seedDayForTest(t, fixture.database, fixture.second.ID, day, 2, "second account's own note")
 		seedDayForTest(t, fixture.database, fixture.second.ID, absentDay, 2, "second account's own note")
 		seedDayForTest(t, fixture.database, fixture.second.ID, controlDay, 2, "second account's own note")
-
 		name := route.Method + " " + route.Path
+		unmark := name == "DELETE /api/v1/days/:date/cycle-start"
+		if unmark {
+			// Removing a cycle start needs one to remove: the control day and
+			// the refused days carry a marked start.
+			if err := fixture.database.Model(&models.DailyLog{}).
+				Where("user_id = ? AND date IN ?", fixture.second.ID, []time.Time{day, absentDay, controlDay}).
+				Updates(map[string]any{"cycle_start": true, "is_period": true}).Error; err != nil {
+				t.Fatalf("%s: mark the seeded starts: %v", name, err)
+			}
+		}
+
 		response := mustAppResponse(t, fixture.app, dayWriteRequest(route, day, fixture.secondCookie, url.Values{dayFormAccountWireName: {fixture.firstBinding}}, true))
 		assertAccountChangedRefusal(t, name+" with a binding of another account", response)
 		assertDayUntouched(t, fixture.database, fixture.second.ID, day, 2, "second account's own note")
@@ -197,6 +207,12 @@ func TestEveryDayWriteRouteRefusesAPageFromAnotherAccount(t *testing.T) {
 		control, err := fetchLogByDateForTest(fixture.database, fixture.second.ID, controlDay, time.UTC)
 		if err != nil {
 			t.Fatalf("%s: load the control day: %v", name, err)
+		}
+		if unmark {
+			if control.CycleStart {
+				t.Fatalf("%s: the account's own binding must reach the handler, but the control day keeps its start", name)
+			}
+			continue
 		}
 		if control.Mood == 2 && control.Notes == "second account's own note" && !control.CycleStart {
 			t.Fatalf("%s: the account's own binding must reach the handler, but the control day is unchanged", name)

@@ -143,7 +143,7 @@ func TestCalendarFeedServesOwnersICSWithHardenedHeaders(t *testing.T) {
 	}
 	// Neutral-title invariant: SUMMARY carries no date/phase.
 	for _, line := range strings.Split(body, "\r\n") {
-		if strings.HasPrefix(line, "SUMMARY:") && line != "SUMMARY:Ovumcy: reminder (estimate)" {
+		if strings.HasPrefix(line, "SUMMARY:") && line != "SUMMARY:HearthCycle: reminder (estimate)" {
 			t.Fatalf("SUMMARY must be the fixed neutral label, got %q", line)
 		}
 	}

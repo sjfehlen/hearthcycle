@@ -207,6 +207,7 @@ func (handler *Handler) GetCurrentUserSettings(c fiber.Ctx) error {
 	location := handler.requestLocation(c)
 	today := services.DateAtLocation(handler.clockNow().In(location), location)
 
+	visibility := services.TrackingVisibilityForUser(user)
 	var lastPeriodStart *string
 	if user.LastPeriodStart != nil && !user.LastPeriodStart.IsZero() {
 		value := user.LastPeriodStart.Format("2006-01-02")
@@ -223,12 +224,12 @@ func (handler *Handler) GetCurrentUserSettings(c fiber.Ctx) error {
 			"last_period_start":   lastPeriodStart,
 		},
 		"tracking": fiber.Map{
-			"track_bbt":              user.TrackBBT,
+			"show_bbt":               visibility.ShowBBTField,
+			"show_cervical_mucus":    visibility.ShowCervicalMucus,
+			"show_sex_chip":          visibility.ShowSexChip,
+			"show_cycle_factors":     visibility.ShowCycleFactors,
+			"show_notes_field":       visibility.ShowNotesField,
 			"temperature_unit":       user.TemperatureUnit,
-			"track_cervical_mucus":   user.TrackCervicalMucus,
-			"hide_sex_chip":          user.HideSexChip,
-			"hide_cycle_factors":     user.HideCycleFactors,
-			"hide_notes_field":       user.HideNotesField,
 			"show_historical_phases": user.ShowHistoricalPhases,
 		},
 		"profile": fiber.Map{

@@ -69,7 +69,7 @@ var (
 	ErrAPIKeyNameInvalid = errors.New("api key name invalid")
 	// ErrAPIKeyLimitReached is returned when the owner already holds
 	// MaxAPIKeysPerUser keys.
-	ErrAPIKeyLimitReached = errors.New("api key limit reached")
+	ErrAPIKeyLimitReached = models.ErrAPIKeyLimitReached
 	// ErrAPIKeyNotFound is returned when revoking a key the owner does not hold.
 	ErrAPIKeyNotFound = errors.New("api key not found")
 	// ErrAPIKeyGenerate wraps a key-generation failure.

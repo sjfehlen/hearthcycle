@@ -169,6 +169,7 @@ func settingsFormBackPath(path string) (string, bool) {
 		"/api/v1/users/current/calendar-feed",
 		"/api/v1/users/current/calendar-feed/rotate",
 		"/api/v1/users/current/api-key",
+		"/api/v1/users/current/change-webhook",
 		"/api/v1/users/current/reminders",
 		"/api/v1/users/current/pregnancy",
 		"/api/v1/users/current/interface",
@@ -183,6 +184,14 @@ func settingsFormBackPath(path string) (string, bool) {
 	case "/api/v1/users/current/2fa":
 		// Enrolling and disabling both live on the second-factor page.
 		return "/settings/2fa", true
+	}
+	if id, ok := strings.CutPrefix(path, "/api/v1/users/current/api-key/"); ok {
+		// The revoke form of one named API key: every key's form sits on the
+		// settings page. The id is one path segment and never reaches the href.
+		if id == "" || strings.Contains(id, "/") {
+			return "", false
+		}
+		return "/settings", true
 	}
 	if id, ok := strings.CutPrefix(path, "/api/v1/users/current/oidc/identities/"); ok {
 		// The unlink form of one linked identity: every identity's form sits on

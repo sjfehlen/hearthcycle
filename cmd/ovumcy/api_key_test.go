@@ -341,6 +341,18 @@ func TestAPIKeySettingsFlowGeneratesRevealsOnceAndRevokes(t *testing.T) {
 	if _, body := get("/settings", session); !strings.Contains(body, `id="settings-api-key"`) || strings.Contains(body, key) || !strings.Contains(body, "Home Assistant") {
 		t.Fatal("the settings page must list the key by name and never show the key")
 	}
+	if _, body := get("/settings", session); !strings.Contains(body, "data-api-key-list") || !strings.Contains(body, `data-api-key-id="`) {
+		t.Fatal("the settings page must render the key list with each key's id hook")
+	}
+
+	// A key's change is labelled with the key's name in the day editor.
+	labelled := time.Now().UTC().AddDate(0, 0, -4).Format("2006-01-02")
+	if status, body, _ := keyRequest(t, app, key, http.MethodPatch, "/api/v1/days/"+labelled, `{"is_period":true}`); status != http.StatusOK {
+		t.Fatalf("a period key logging a day = %d: %s", status, body)
+	}
+	if _, body := get("/calendar/day/"+labelled, session); !strings.Contains(body, "data-day-changed-by") || !strings.Contains(body, "Home Assistant") {
+		t.Fatalf("the day editor must say which key changed the day: %s", body)
+	}
 
 	// A second key leaves the first working, and revoking it by id leaves the
 	// first working too.

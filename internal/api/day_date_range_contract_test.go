@@ -83,13 +83,14 @@ func TestDayRoutesRefuseAnOutOfRangeDate(t *testing.T) {
 
 	// Every route that carries the :date parameter, keyed "METHOD path".
 	requests := map[string]string{
-		"HEAD /api/v1/days/:date":             "",
-		"GET /api/v1/days/:date":              "",
-		"PUT /api/v1/days/:date":              `{}`,
-		"PATCH /api/v1/days/:date":            `{}`,
-		"DELETE /api/v1/days/:date":           "",
-		"POST /api/v1/days/:date/cycle-start": "",
-		"GET /calendar/day/:date":             "",
+		"HEAD /api/v1/days/:date":               "",
+		"GET /api/v1/days/:date":                "",
+		"PUT /api/v1/days/:date":                `{}`,
+		"PATCH /api/v1/days/:date":              `{}`,
+		"DELETE /api/v1/days/:date":             "",
+		"POST /api/v1/days/:date/cycle-start":   "",
+		"DELETE /api/v1/days/:date/cycle-start": "",
+		"GET /calendar/day/:date":               "",
 	}
 
 	registered := map[string]struct{}{}

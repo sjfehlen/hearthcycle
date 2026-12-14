@@ -147,7 +147,7 @@ func BuildDependencies(repositories *db.Repositories, secretKey []byte, i18nMana
 	calendarFeedSettingsService := services.NewCalendarFeedSettingsService(repositories.Users, secretKey)
 	apiKeyService := services.NewAPIKeyService(repositories.Users, secretKey)
 	changeFeedService := services.NewChangeFeedService(repositories.DailyLogs)
-	changeWebhookService := services.NewChangeWebhookService(repositories.Users, services.NewWebhookDeliverer(opts.WebhookBlockPrivateAddresses), secretKey)
+	changeWebhookService := services.NewChangeWebhookService(context.Background(), repositories.Users, services.NewWebhookDeliverer(opts.WebhookBlockPrivateAddresses), secretKey)
 	dashboardViewService := services.NewDashboardViewService(statsService, viewerService, dayService)
 	exportService := services.NewExportService(dayService, symptomService)
 	importService := services.NewImportService(dailyLogs, repositories.Users, symptomService, dayLogTxRunner)

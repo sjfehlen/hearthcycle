@@ -962,14 +962,15 @@ components:
           additionalProperties: false
         tracking:
           type: object
-          required: [track_bbt, temperature_unit, track_cervical_mucus, hide_sex_chip, hide_cycle_factors, hide_notes_field, show_historical_phases]
+          description: Which day-form fields the owner shows.
+          required: [show_bbt, show_cervical_mucus, show_sex_chip, show_cycle_factors, show_notes_field, temperature_unit, show_historical_phases]
           properties:
-            track_bbt: { type: boolean }
+            show_bbt: { type: boolean }
+            show_cervical_mucus: { type: boolean }
+            show_sex_chip: { type: boolean }
+            show_cycle_factors: { type: boolean }
+            show_notes_field: { type: boolean }
             temperature_unit: { type: string, enum: [c, f] }
-            track_cervical_mucus: { type: boolean }
-            hide_sex_chip: { type: boolean }
-            hide_cycle_factors: { type: boolean }
-            hide_notes_field: { type: boolean }
             show_historical_phases: { type: boolean }
           additionalProperties: false
         profile:

@@ -168,6 +168,7 @@ type ChangeWebhookRepository interface {
 // ChangeWebhookService stores the change webhook URL and delivers change
 // notices to it.
 type ChangeWebhookService struct {
+	base      context.Context
 	users     ChangeWebhookRepository
 	deliverer WebhookDeliverer
 	secretKey []byte
@@ -180,8 +181,13 @@ type ChangeWebhookService struct {
 
 // NewChangeWebhookService wires the service. deliverer may be nil, which turns
 // delivery off (stored URLs are kept).
-func NewChangeWebhookService(users ChangeWebhookRepository, deliverer WebhookDeliverer, secretKey []byte) *ChangeWebhookService {
+//
+// base is the process-lifetime context the debounced deliveries run under: a
+// notice fires after the request that caused it has finished, so it cannot use
+// that request's context.
+func NewChangeWebhookService(base context.Context, users ChangeWebhookRepository, deliverer WebhookDeliverer, secretKey []byte) *ChangeWebhookService {
 	return &ChangeWebhookService{
+		base:      base,
 		users:     users,
 		deliverer: deliverer,
 		secretKey: secretKey,
@@ -255,7 +261,7 @@ func (service *ChangeWebhookService) Notify(userID uint) {
 		service.mu.Lock()
 		delete(service.pending, userID)
 		service.mu.Unlock()
-		service.deliver(context.Background(), userID)
+		service.deliver(service.base, userID)
 	})
 }
 

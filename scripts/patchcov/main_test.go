@@ -13,7 +13,7 @@ func TestParseCoverageProfileAndLineState(t *testing.T) {
 		"github.com/sjfehlen/hearthcycle/internal/db/sqlite.go:12.45,17.2 3 1\n" +
 		"github.com/sjfehlen/hearthcycle/internal/db/sqlite.go:20.2,22.3 2 0\n"
 
-	cov := parseCoverageProfile(profile, "github.com/ovumcy/ovumcy-web")
+	cov := parseCoverageProfile(profile, "github.com/sjfehlen/hearthcycle")
 	blocks, ok := cov["internal/db/sqlite.go"]
 	if !ok {
 		t.Fatalf("expected internal/db/sqlite.go in coverage map")
