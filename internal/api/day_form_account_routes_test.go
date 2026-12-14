@@ -119,13 +119,20 @@ func dayWriteRequest(route fiber.Route, day time.Time, cookie string, form url.V
 
 func assertDayUntouched(t *testing.T, database *gorm.DB, userID uint, day time.Time, mood int, notes string) {
 	t.Helper()
+	assertDayUntouchedWithStart(t, database, userID, day, mood, notes, false)
+}
+
+// assertDayUntouchedWithStart is assertDayUntouched for a day seeded with a
+// given cycle-start mark, which a refused write must leave as it was.
+func assertDayUntouchedWithStart(t *testing.T, database *gorm.DB, userID uint, day time.Time, mood int, notes string, cycleStart bool) {
+	t.Helper()
 	entry, err := fetchLogByDateForTest(database, userID, day, time.UTC)
 	if err != nil {
 		t.Fatalf("load day for user %d: %v", userID, err)
 	}
-	if entry.Mood != mood || entry.Notes != notes || entry.CycleStart {
-		t.Fatalf("user %d on %s must be untouched (mood=%d notes=%q cycle_start=false), got mood=%d notes=%q cycle_start=%t",
-			userID, day.Format("2006-01-02"), mood, notes, entry.Mood, entry.Notes, entry.CycleStart)
+	if entry.Mood != mood || entry.Notes != notes || entry.CycleStart != cycleStart {
+		t.Fatalf("user %d on %s must be untouched (mood=%d notes=%q cycle_start=%t), got mood=%d notes=%q cycle_start=%t",
+			userID, day.Format("2006-01-02"), mood, notes, cycleStart, entry.Mood, entry.Notes, entry.CycleStart)
 	}
 }
 
@@ -190,11 +197,11 @@ func TestEveryDayWriteRouteRefusesAPageFromAnotherAccount(t *testing.T) {
 
 		response := mustAppResponse(t, fixture.app, dayWriteRequest(route, day, fixture.secondCookie, url.Values{dayFormAccountWireName: {fixture.firstBinding}}, true))
 		assertAccountChangedRefusal(t, name+" with a binding of another account", response)
-		assertDayUntouched(t, fixture.database, fixture.second.ID, day, 2, "second account's own note")
+		assertDayUntouchedWithStart(t, fixture.database, fixture.second.ID, day, 2, "second account's own note", unmark)
 
 		response = mustAppResponse(t, fixture.app, dayWriteRequest(route, absentDay, fixture.secondCookie, nil, true))
 		assertAccountChangedRefusal(t, name+" with no binding", response)
-		assertDayUntouched(t, fixture.database, fixture.second.ID, absentDay, 2, "second account's own note")
+		assertDayUntouchedWithStart(t, fixture.database, fixture.second.ID, absentDay, 2, "second account's own note", unmark)
 
 		// Positive control: the same request under the right binding reaches the
 		// handler and writes. Any refusal before the handler — this guard, the
