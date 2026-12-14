@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://www.gnu.org/licenses/agpl-3.0"><img src="https://img.shields.io/badge/License-AGPL%20v3-blue.svg" alt="License: AGPL v3"></a>
-  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.27.4+-00ADD8?logo=go" alt="Go Version"></a>
+  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.27.5+-00ADD8?logo=go" alt="Go Version"></a>
 </p>
 
 <p align="center">
@@ -72,7 +72,7 @@ A binary started this way listens on `PORT` (default `8080`) on every interface;
 
 Requirements:
 
-- Go 1.27.4+
+- Go 1.27.5+
 - Node.js 22+
 
 ```bash
