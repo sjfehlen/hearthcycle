@@ -43,7 +43,7 @@ const (
 	apiKeyTimezoneHeader = "X-Timezone"
 	// apiKeyTimezoneResponseHeader reports the timezone a key request was
 	// answered in, so a client can tell which "today" it got.
-	apiKeyTimezoneResponseHeader = "X-HearthCycle-Timezone"
+	apiKeyTimezoneResponseHeader = "X-HearthCycle-Timezone" // #nosec G101 -- response header name, not a credential.
 
 	apiKeyBearerScheme = "bearer"
 	apiKeyScopeErrKey  = "api key scope" // #nosec G101 -- error spec key, not a credential.
