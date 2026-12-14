@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sjfehlen/hearthcycle/internal/security"
 	"github.com/pquerna/otp/totp"
+	"github.com/sjfehlen/hearthcycle/internal/security"
 )
 
 func nowForTOTPTest() time.Time { return time.Now() }

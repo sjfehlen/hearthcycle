@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sjfehlen/hearthcycle/internal/models"
-	"github.com/sjfehlen/hearthcycle/internal/security"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
+	"github.com/sjfehlen/hearthcycle/internal/models"
+	"github.com/sjfehlen/hearthcycle/internal/security"
 )
 
 const (

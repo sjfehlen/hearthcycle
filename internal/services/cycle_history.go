@@ -24,6 +24,9 @@ type CycleHistoryEntry struct {
 	Completed    bool
 	// Uncertain marks a cycle whose start the owner logged as uncertain.
 	Uncertain bool
+	// FromStoredStart marks a cycle whose start is the owner's stored start
+	// (users.last_period_start) rather than a logged period day.
+	FromStoredStart bool
 }
 
 // BuildCycleHistory lists the owner's cycles, oldest first: every finished
@@ -44,15 +47,21 @@ func BuildCycleHistory(user *models.User, logs []models.DailyLog, today time.Tim
 		}
 	}
 
+	storedStart := OnboardingBoundaryDay(ctx)
+	fromStoredStart := func(start time.Time) bool {
+		return !storedStart.IsZero() && CalendarDayKey(start) == CalendarDayKey(storedStart)
+	}
+
 	history := make([]CycleHistoryEntry, 0, len(starts))
 	for _, span := range buildCompletedCycleSpans(logs, location, ctx) {
 		history = append(history, CycleHistoryEntry{
-			Start:        span.Start,
-			End:          AddCalendarDays(span.NextStart, -1, location),
-			CycleLength:  span.CycleLength,
-			PeriodLength: span.PeriodLength,
-			Completed:    true,
-			Uncertain:    uncertainStart[CalendarDayKey(span.Start)],
+			Start:           span.Start,
+			End:             AddCalendarDays(span.NextStart, -1, location),
+			CycleLength:     span.CycleLength,
+			PeriodLength:    span.PeriodLength,
+			Completed:       true,
+			Uncertain:       uncertainStart[CalendarDayKey(span.Start)],
+			FromStoredStart: fromStoredStart(span.Start),
 		})
 	}
 
@@ -63,10 +72,11 @@ func BuildCycleHistory(user *models.User, logs []models.DailyLog, today time.Tim
 			periodLength = cycles[len(cycles)-1].PeriodLength
 		}
 		history = append(history, CycleHistoryEntry{
-			Start:        current,
-			DaysSoFar:    CalendarDaysBetween(current, today) + 1,
-			PeriodLength: periodLength,
-			Uncertain:    uncertainStart[CalendarDayKey(current)],
+			Start:           current,
+			DaysSoFar:       CalendarDaysBetween(current, today) + 1,
+			PeriodLength:    periodLength,
+			Uncertain:       uncertainStart[CalendarDayKey(current)],
+			FromStoredStart: fromStoredStart(current),
 		})
 	}
 	return history

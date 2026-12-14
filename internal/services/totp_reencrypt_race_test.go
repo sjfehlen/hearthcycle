@@ -5,11 +5,11 @@ import (
 	"encoding/base32"
 	"testing"
 
+	"github.com/pquerna/otp/totp"
 	"github.com/sjfehlen/hearthcycle/internal/db"
 	"github.com/sjfehlen/hearthcycle/internal/models"
 	"github.com/sjfehlen/hearthcycle/internal/security"
 	"github.com/sjfehlen/hearthcycle/internal/testdb"
-	"github.com/pquerna/otp/totp"
 	"gorm.io/gorm"
 )
 

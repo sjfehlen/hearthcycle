@@ -480,7 +480,8 @@ func (service *DashboardViewService) BuildDayEditorViewData(ctx context.Context,
 }
 
 // withOnboardingStartTicked shows the period ticked on the stored onboarding
-// start when the day has no row: onboarding with auto-fill off records the
+// start when the day has no row, or only a non-period row (a mood or a symptom
+// written there later): onboarding with auto-fill off records the
 // start without writing a day, and the calendar paints that day as a period
 // day (BuildCalendarDayStates). A form showing it unticked would leave the
 // owner nothing to un-tick. The second result reports that the tick came from
@@ -492,15 +493,15 @@ func (service *DashboardViewService) BuildDayEditorViewData(ctx context.Context,
 // a row-less day through the same predicate (onboardingStartTicks), so the base
 // a form sends back for that tick is the day the server compares it with.
 func withOnboardingStartTicked(user *models.User, logEntry models.DailyLog, day time.Time, now time.Time, location *time.Location) (models.DailyLog, bool) {
-	if logEntry.ID != 0 || !onboardingStartTicks(user, day, now, location) {
+	if logEntry.IsPeriod || !onboardingStartTicks(user, day, now, location) {
 		return logEntry, false
 	}
 	logEntry.IsPeriod = true
 	return logEntry, true
 }
 
-// onboardingStartTicks reports whether day, when it has no row, shows its
-// period ticked from the stored onboarding start.
+// onboardingStartTicks reports whether day, when it has no period row, shows
+// its period ticked from the stored onboarding start.
 func onboardingStartTicks(user *models.User, day time.Time, now time.Time, location *time.Location) bool {
 	onboardingDay := OnboardingBoundaryDay(BoundaryContextFor(user, DateAtLocation(now, location)))
 	return !onboardingDay.IsZero() && CalendarDayKey(onboardingDay) == CalendarDayKey(day)

@@ -795,7 +795,7 @@ components:
           type: array
           items:
             type: object
-            required: [start, end, cycle_length, period_length, completed, uncertain]
+            required: [start, end, cycle_length, period_length, completed, uncertain, from_stored_start]
             properties:
               start: { type: string, format: date }
               end:
@@ -813,6 +813,13 @@ components:
               uncertain:
                 type: boolean
                 description: The owner logged this cycle's start as uncertain.
+              from_stored_start:
+                type: boolean
+                description: >-
+                  The start is the owner's stored last period start (from onboarding or
+                  Settings, `cycle.last_period_start` in the settings response) rather
+                  than a logged period day. `DELETE /api/v1/days/{date}/cycle-start`, or a
+                  `PATCH /api/v1/days/{date}` stating `is_period: false`, withdraws it.
             additionalProperties: false
       additionalProperties: false
 
@@ -3362,6 +3369,8 @@ paths:
       description: |
         The inverse of `POST`: clears the day's manual cycle-start mark (and its
         uncertain flag). The period flag, flow and every other field stay as they are.
+        When the date is the owner's stored last period start (a `/cycles` entry with
+        `from_stored_start: true`), it also withdraws that stored start.
       parameters:
         - $ref: '#/components/parameters/DateParam'
       responses:

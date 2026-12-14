@@ -325,3 +325,81 @@ func TestAPIKeyLogAndManageScopesAndChangeSource(t *testing.T) {
 		t.Fatalf("a manage key setting the change webhook = %d: %s", status, body)
 	}
 }
+
+// TestStoredStartUnderANonPeriodRowIsVisibleAndWithdrawable pins the fix for a
+// stored last period start that a later mood-only row on its date hid: /cycles
+// still counted it, but no read showed it and no write could clear it.
+func TestStoredStartUnderANonPeriodRowIsVisibleAndWithdrawable(t *testing.T) {
+	for _, withdraw := range []struct {
+		name   string
+		method string
+		suffix string
+		body   string
+	}{
+		{"cycle-start delete", http.MethodDelete, "/cycle-start", ""},
+		{"patch is_period false", http.MethodPatch, "", `{"is_period":false}`},
+	} {
+		t.Run(withdraw.name, func(t *testing.T) {
+			app, database, userID := newAPIKeyTestApp(t)
+			key := mintAPIKey(t, database, userID, services.APIKeyScopeLog)
+			today := time.Now().UTC()
+			dayOf := func(daysAgo int) string { return today.AddDate(0, 0, -daysAgo).Format("2006-01-02") }
+			for _, daysAgo := range []int{58, 57, 30, 29} {
+				if status, body, _ := keyRequest(t, app, key, http.MethodPatch, "/api/v1/days/"+dayOf(daysAgo), `{"is_period":true}`); status >= 400 {
+					t.Fatalf("seed %s = %d: %s", dayOf(daysAgo), status, body)
+				}
+			}
+			stored := dayOf(44)
+			storedDay, _ := time.Parse("2006-01-02", stored)
+			if err := database.Model(&models.User{}).Where("id = ?", userID).Update("last_period_start", storedDay).Error; err != nil {
+				t.Fatalf("store the start: %v", err)
+			}
+			if status, body, _ := keyRequest(t, app, key, http.MethodPatch, "/api/v1/days/"+stored, `{"mood":5}`); status >= 400 {
+				t.Fatalf("mood on the stored start = %d: %s", status, body)
+			}
+
+			cycleStarts := func() map[string]bool {
+				t.Helper()
+				status, body, _ := keyRequest(t, app, key, http.MethodGet, "/api/v1/cycles", "")
+				if status != http.StatusOK {
+					t.Fatalf("GET /cycles = %d: %s", status, body)
+				}
+				var decoded struct {
+					Cycles []struct {
+						Start           string `json:"start"`
+						FromStoredStart bool   `json:"from_stored_start"`
+					} `json:"cycles"`
+				}
+				if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+					t.Fatalf("decode cycles: %v", err)
+				}
+				starts := map[string]bool{}
+				for _, cycle := range decoded.Cycles {
+					starts[cycle.Start] = cycle.FromStoredStart
+				}
+				return starts
+			}
+			if flagged, ok := cycleStarts()[stored]; !ok || !flagged {
+				t.Fatalf("/cycles must list the stored start %s with from_stored_start: %v", stored, cycleStarts())
+			}
+
+			if status, body, _ := keyRequest(t, app, key, withdraw.method, "/api/v1/days/"+stored+withdraw.suffix, withdraw.body); status >= 400 {
+				t.Fatalf("withdraw = %d: %s", status, body)
+			}
+			if _, ok := cycleStarts()[stored]; ok {
+				t.Fatalf("the stored start %s must be gone after the withdrawal: %v", stored, cycleStarts())
+			}
+			var user models.User
+			if err := database.First(&user, userID).Error; err != nil {
+				t.Fatalf("load user: %v", err)
+			}
+			if user.LastPeriodStart != nil {
+				t.Fatalf("last_period_start = %v, want cleared", user.LastPeriodStart)
+			}
+			_, body, _ := keyRequest(t, app, key, http.MethodGet, "/api/v1/days/"+stored, "")
+			if !strings.Contains(body, `"mood":5`) {
+				t.Fatalf("the withdrawal must keep the day's mood: %s", body)
+			}
+		})
+	}
+}

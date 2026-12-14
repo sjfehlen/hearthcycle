@@ -538,15 +538,18 @@ func (service *DayService) PatchDayEntryWithAutoFillAt(ctx context.Context, user
 			return DayEntryInput{}, ErrDayEntryLoadFailed
 		}
 		tickedFromStart := false
-		if !found {
+		if !found || !existing.IsPeriod {
 			// The stored start the transaction holds: a Settings withdrawal
 			// committed before this write is the start it reads, never a
-			// snapshot taken beside it.
+			// snapshot taken beside it. A non-period row on the start date
+			// (a mood written there later) still shows the start ticked.
 			start, loadErr := txService.storedStart(ctx, userID)
 			if loadErr != nil {
 				return DayEntryInput{}, ErrDayEntryLoadFailed
 			}
-			existing = models.DailyLog{}
+			if !found {
+				existing = models.DailyLog{}
+			}
 			tickedFromStart = onboardingStartTicks(&models.User{LastPeriodStart: start}, dayStart, now, location)
 			existing.IsPeriod = tickedFromStart
 		}
@@ -614,11 +617,11 @@ func (service *DayService) applyDayWriteAndAutoFill(ctx context.Context, userID 
 		return models.DailyLog{}, err
 	}
 	// The day forms show the period ticked on a stored onboarding start that
-	// has no row and say so in a hidden field (PeriodFromStoredStart), so a
+	// has no period row and say so in a hidden field (PeriodFromStoredStart), so a
 	// save of that form without the period is the same un-tick as one over a
 	// stored period day. Row absence alone is not that signal: a write that
 	// never showed the tick (a mood-only JSON PUT) keeps the start.
-	if !normalized.IsPeriod && (previous.IsPeriod || (!previous.Found && normalized.PeriodFromStoredStart)) {
+	if !normalized.IsPeriod && (previous.IsPeriod || normalized.PeriodFromStoredStart) {
 		if err := service.withdrawOnboardingStartOn(ctx, userID, dayStart); err != nil {
 			return models.DailyLog{}, err
 		}
@@ -1261,17 +1264,34 @@ var ErrNoCycleStartOnDay = errors.New("no cycle start on day")
 func (service *DayService) UnmarkCycleStart(ctx context.Context, userID uint, day time.Time, now time.Time, location *time.Location) error {
 	dayStart, dayEnd := DayRange(day, location)
 	if err := service.withinTransaction(ctx, func(txLogs DayLogRepository) error {
+		// The stored-start lock comes first (lockedTxService's lock order).
+		txService, err := service.lockedTxService(ctx, txLogs, userID)
+		if err != nil {
+			return wrapManualCycleStartFailure(err)
+		}
+		start, err := txService.storedStart(ctx, userID)
+		if err != nil {
+			return wrapManualCycleStartFailure(err)
+		}
+		fromStoredStart := onboardingStartTicks(&models.User{LastPeriodStart: start}, dayStart, now, location)
 		entry, found, err := txLogs.FindByUserAndDayRangeForUpdate(ctx, userID, dayStart, dayEnd)
 		if err != nil {
 			return wrapManualCycleStartFailure(err)
 		}
-		if !found || !entry.CycleStart {
+		if (!found || !entry.CycleStart) && !fromStoredStart {
 			return ErrNoCycleStartOnDay
 		}
-		entry.CycleStart = false
-		entry.IsUncertain = false
-		if err := txLogs.Save(ctx, &entry); err != nil {
-			return wrapManualCycleStartFailure(err)
+		if found && entry.CycleStart {
+			entry.CycleStart = false
+			entry.IsUncertain = false
+			if err := txLogs.Save(ctx, &entry); err != nil {
+				return wrapManualCycleStartFailure(err)
+			}
+		}
+		if fromStoredStart {
+			// The stored onboarding start is a cycle start of its own: removing
+			// the start on its date withdraws it.
+			return txService.withdrawOnboardingStartOn(ctx, userID, dayStart)
 		}
 		return nil
 	}); err != nil {

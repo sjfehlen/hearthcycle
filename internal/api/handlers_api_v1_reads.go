@@ -23,6 +23,8 @@ type cycleHistoryResponse struct {
 	PeriodLength int     `json:"period_length"`
 	Completed    bool    `json:"completed"`
 	Uncertain    bool    `json:"uncertain"`
+	// FromStoredStart: the start is the stored last period start, not a logged day.
+	FromStoredStart bool `json:"from_stored_start"`
 }
 
 // GetCycles answers the owner's cycle history, oldest first, optionally
@@ -57,10 +59,11 @@ func (handler *Handler) GetCycles(c fiber.Ctx) error {
 			continue
 		}
 		row := cycleHistoryResponse{
-			Start:        entry.Start.Format("2006-01-02"),
-			PeriodLength: entry.PeriodLength,
-			Completed:    entry.Completed,
-			Uncertain:    entry.Uncertain,
+			Start:           entry.Start.Format("2006-01-02"),
+			PeriodLength:    entry.PeriodLength,
+			Completed:       entry.Completed,
+			Uncertain:       entry.Uncertain,
+			FromStoredStart: entry.FromStoredStart,
 		}
 		if entry.Completed {
 			end := entry.End.Format("2006-01-02")
