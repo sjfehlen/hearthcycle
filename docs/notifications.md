@@ -30,6 +30,7 @@ pass — how an operator wires that up.
 - [1. In-app dashboard banner](#1-in-app-dashboard-banner)
 - [2. Webhook notifications](#2-webhook-notifications)
 - [3. Calendar (.ics) subscription](#3-calendar-ics-subscription)
+- [4. Change webhook (for integrations)](#4-change-webhook-for-integrations)
 - [Related documentation](#related-documentation)
 
 ## 1. In-app dashboard banner
@@ -560,6 +561,32 @@ invariants live in
 [`docs/SECURITY_INVARIANTS.md`](SECURITY_INVARIANTS.md) under **Calendar feed
 subscription** — see that section for the complete, current detail rather than
 this summary.
+
+## 4. Change webhook (for integrations)
+
+The change webhook is not a reminder channel. It tells an integration (for
+example the Home Assistant integration) that the owner's days changed, so the
+integration can re-read them sooner than its next poll.
+
+- **Set it up:** in Settings, or with
+  `POST /api/v1/users/current/change-webhook` and `{"url": "https://…"}`.
+  An API key needs the `manage` scope for this.
+  `DELETE /api/v1/users/current/change-webhook` turns it off. The URL is
+  write-only: it is never shown again. The settings response only reports
+  `change_webhook_configured`.
+- **When it fires:** after any day is written, deleted or cleared, from the
+  web app or a key. Writes are debounced, so a burst of writes within about
+  two seconds sends one notice.
+- **What it sends:** the same JSON shape as a reminder, with
+  `"type": "days_changed"` and the current UTC date as `event_date`. It
+  carries no health data: no dates that changed, no flow, no notes.
+- **No signature:** the notice has no signature header, so a receiver cannot
+  prove where it came from. Treat it only as a hint to re-poll. Read the
+  actual changes from `GET /api/v1/changes?since=<cursor>` with your own key,
+  never from the notice. A forged notice can then only cause one extra poll.
+- **Delivery:** it uses the same hardened sender as reminders (timeouts, no
+  redirects, and `WEBHOOK_BLOCK_PRIVATE_ADDRESSES` when the operator sets it).
+  A failed delivery is not retried; the integration's regular poll catches up.
 
 ## Related documentation
 

@@ -4729,7 +4729,8 @@ paths:
         the dashboard, the calendar, the stats page, the JSON API, the `.ics` feed
         and webhook reminders — until it is ended. Advances the webhook revocation
         epoch so an in-flight reminder pass cannot still deliver; does not bump
-        auth_session_version. Not accepted with an API key.
+        auth_session_version. Accepted with an API key of scope `log` or
+        `manage`; a `read` or `period` key is refused with `403`.
       requestBody:
         required: true
         content:
@@ -4757,7 +4758,8 @@ paths:
         Ends the active pregnancy as of the owner's today and resumes cycle
         predictions. Positive pregnancy tests dated on or before today stop
         pausing predictions. No outcome is recorded. Answers `409` when no
-        pregnancy is active.
+        pregnancy is active. Accepted with an API key of scope `log` or
+        `manage`; a `read` or `period` key is refused with `403`.
       responses:
         '200':
           description: Ended.
