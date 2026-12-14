@@ -1,6 +1,5 @@
 {
   "app.name": "HearthCycle",
-
   "lang.ru": "RU",
   "lang.en": "EN",
   "lang.es": "ES",
@@ -8,11 +7,9 @@
   "lang.de": "DE",
   "lang.it": "IT",
   "lang.switch": "Langue",
-
   "theme.name.dark": "Sombre",
   "theme.name.light": "Clair",
   "theme.name.system": "Système",
-
   "meta.title.login": "HearthCycle | Connexion",
   "meta.title.register": "HearthCycle | Inscription",
   "meta.title.forgot_password": "HearthCycle | Récupération du mot de passe",
@@ -27,9 +24,7 @@
   "meta.title.not_found": "HearthCycle | Page introuvable",
   "meta.title.privacy": "HearthCycle | Politique de confidentialité",
   "meta.description.privacy": "Politique de confidentialité HearthCycle - Zéro collecte de données, suivi du cycle auto-hébergé.",
-
   "nav.menu": "Menu",
-
   "a11y.skip_to_content": "Aller au contenu principal",
   "a11y.nav.primary": "Navigation principale",
   "a11y.nav.mobile_menu": "Menu mobile",
@@ -44,7 +39,6 @@
   "nav.privacy": "Politique de confidentialité",
   "nav.profile_name_hint": "Paramètres du profil",
   "nav.logout": "Déconnexion",
-
   "pwa.install.title": "Installer HearthCycle",
   "pwa.install.prompt_text": "Ajoutez-la à votre écran d'accueil pour une expérience plein écran plus rapide.",
   "pwa.install.ios_text": "Ouvrez le menu de partage de Safari, puis appuyez sur Ajouter à l'écran d'accueil.",
@@ -52,18 +46,14 @@
   "pwa.install.installed_text": "HearthCycle est déjà installée sur cet appareil.",
   "pwa.install.action.install": "Installer l'application",
   "pwa.install.action.later": "Peut-être plus tard",
-
-
   "auth.login_title": "Connectez-vous à votre compte",
   "auth.create_account": "Créer votre compte",
   "auth.login_subtitle": "Continuez votre journal de cycle privé.",
   "auth.register_subtitle": "Premier lancement de HearthCycle. Après l'inscription, configurez votre cycle.",
   "auth.email": "E-mail",
   "auth.password": "Mot de passe",
-
   "validation.required": "Veuillez remplir ce champ.",
   "validation.email": "Veuillez saisir une adresse e-mail valide.",
-
   "auth.new_password": "Nouveau mot de passe",
   "auth.confirm_password": "Confirmer le mot de passe",
   "auth.show_password": "Afficher le mot de passe",
@@ -139,7 +129,6 @@
   "auth.error.too_many_password_reset_redeem_attempts": "Trop de tentatives de réinitialisation du mot de passe. Veuillez patienter 15 minutes.",
   "auth.error.invalid_reset_token": "Le lien de réinitialisation est invalide ou expiré.",
   "auth.error.identity_change_applied_sign_in_again": "Le lien avec votre fournisseur d'identité a été mis à jour. Veuillez vous reconnecter pour continuer.",
-
   "onboarding.progress.step1": "Étape 1 sur 2",
   "onboarding.progress.step2": "Étape 2 sur 2",
   "onboarding.button.back": "Retour",
@@ -179,7 +168,6 @@
   "onboarding.error.incomplete": "Veuillez d'abord compléter les étapes précédentes de configuration.",
   "onboarding.error.generic": "Échec de la sauvegarde des données de configuration. Veuillez réessayer.",
   "onboarding.error.age_group_removed": "La configuration initiale ne demande plus la tranche d'âge. Définissez-la dans les Paramètres.",
-
   "settings.title": "Paramètres",
   "settings.subtitle": "Gérez les paramètres du cycle, la sécurité du compte et vos données.",
   "settings.cycle.title": "Paramètres du cycle",
@@ -323,7 +311,6 @@
   "pregnancy.length_mm": "%s mm",
   "pregnancy.milestone_title": "Souvent à cette période",
   "pregnancy.week_disclaimer": "Les tailles sont des moyennes approximatives et chaque grossesse est différente. Ce sont des informations générales, pas un avis médical. Le calendrier des examens varie selon le pays et le cabinet.",
-
   "settings.age_group.title": "Groupe d'âge",
   "settings.age_group.hint": "Optionnel. Enregistré avec votre profil ; les prédictions n'utilisent que votre propre historique de cycles.",
   "settings.age_group.unspecified": "Préfère ne pas répondre",
@@ -333,13 +320,11 @@
   "stats.perimenopause_hint": "Après 45 ans, les cycles deviennent souvent moins prévisibles. Si deux cycles consécutifs diffèrent de 7 jours ou plus en durée et que cela se reproduit dans les 10 cycles suivants, cela peut être un signe précoce de périménopause — pensez à en parler à un·e professionnel·le de santé.",
   "stats.short_cycle_notice": "Plusieurs de vos cycles récents durent moins de 24 jours. Des cycles aussi courts sont moins fréquents — pensez à en parler à un médecin.",
   "stats.long_cycle_notice": "Plusieurs de vos cycles récents durent plus de 45 jours. Des cycles aussi longs sont moins fréquents et peuvent avoir de nombreuses causes — pensez à en parler à un médecin.",
-
   "settings.goal.title": "Objectif d'utilisation",
   "settings.goal.hint": "Optionnel. Cela change la façon dont les jours fertiles sont présentés dans l'interface et les résumés. Cela ne modifie pas l'algorithme.",
   "settings.goal.avoid": "Éviter une grossesse",
   "settings.goal.trying": "Essayer de concevoir",
   "settings.goal.health": "Suivre ma santé",
-
   "settings.interface.title": "Interface",
   "settings.interface.language": "Langue",
   "settings.interface.language_hint": "Enregistrez pour mettre à jour la navigation, les paramètres et les dates dans toute l'application.",
@@ -349,24 +334,19 @@
   "settings.draft.unsaved_prompt": "Vous avez des modifications de paramètres non enregistrées. Quitter sans enregistrer ?",
   "settings.interface.save": "Enregistrer",
   "settings.interface.discard": "Ignorer",
-
   "settings.account.title": "Compte",
-
   "settings.profile.title": "Profil",
   "settings.profile.display_name": "Nom de profil",
   "settings.profile.display_name_placeholder": "Par exemple, Marie",
   "settings.profile.display_name_hint": "Optionnel. 64 caractères maximum.",
   "settings.profile.email": "E-mail du compte",
   "settings.profile.submit": "Enregistrer le profil",
-
   "settings.change_password.title": "Changer le mot de passe",
   "settings.change_password.submit": "Changer le mot de passe",
   "settings.local_password.title": "Définir un mot de passe local",
   "settings.local_password.subtitle": "Ce compte se connecte actuellement uniquement via SSO. Définissez un mot de passe local si vous voulez des codes de récupération et des actions sensibles confirmées par mot de passe.",
   "settings.local_password.submit": "Définir le mot de passe local",
   "settings.current_password": "Mot de passe actuel",
-
-
   "settings.oidc_link.title": "Identité de connexion associée",
   "settings.oidc_link.description": "Associez une identité OIDC supplémentaire à ce compte. Vous serez redirigé vers votre fournisseur d'identité pour confirmer.",
   "settings.oidc_link.button": "Associer une identité OIDC",
@@ -382,7 +362,6 @@
   "settings.recovery_code.subtitle": "Générez un nouveau code de récupération. Votre code précédent ne fonctionnera plus.",
   "settings.recovery_code.submit": "Régénérer le code de récupération",
   "settings.local_password.recovery_unavailable": "Les codes de récupération seront disponibles une fois qu'un mot de passe local aura été défini pour ce compte.",
-
   "settings.symptoms.title": "Symptômes personnalisés",
   "settings.symptoms.subtitle": "Créez de courtes étiquettes privées pour les schémas que vous souhaitez enregistrer. Les symptômes masqués restent dans les anciens enregistrements et les exports.",
   "settings.symptoms.name": "Nom",
@@ -401,7 +380,6 @@
   "settings.symptoms.empty": "Aucun symptôme personnalisé pour l'instant. Ajoutez-en un ci-dessus pour le rendre disponible dans les nouvelles entrées.",
   "settings.symptoms.empty_active": "Aucun symptôme personnalisé visible pour l'instant. Restaurez-en un ci-dessous ou ajoutez-en un nouveau ci-dessus.",
   "settings.symptoms.confirm_hide": "Retirer ce symptôme personnalisé des nouvelles entrées ? Les journaux existants le conserveront.",
-
   "settings.export_csv": "Exporter en CSV",
   "settings.export_json": "Exporter en JSON",
   "settings.export_presets": "Préréglages",
@@ -436,10 +414,8 @@
   "settings.import_failed": "Échec de la restauration. Veuillez réessayer.",
   "settings.import_invalid_file": "Ce fichier n'est pas un export HearthCycle valide.",
   "settings.import_too_large": "Ce fichier est trop volumineux pour être importé.",
-
   "settings.data.title": "Vos données",
   "settings.data.storage_copy": "Vos enregistrements restent dans la base SQLite ou PostgreSQL sur ce serveur. Les exports CSV et JSON vous donnent une copie quand vous en avez besoin.",
-
   "settings.clear_data.title": "Effacer toutes les données de suivi",
   "settings.clear_data.subtitle": "Supprimez toutes les entrées de calendrier suivies, réinitialisez les paramètres du cycle par défaut et supprimez vos symptômes personnalisés. Les symptômes intégrés restent disponibles.",
   "settings.clear_data.submit": "Effacer toutes les données",
@@ -448,17 +424,14 @@
   "settings.clear_data.stepup_submit": "Confirmer auprès du fournisseur et effacer les données",
   "settings.delete_account.stepup_hint": "Ce compte se connecte via votre fournisseur d'identité : sa suppression s'y confirme, et non par un mot de passe. Vous devrez vous reconnecter avant la suppression du compte.",
   "settings.delete_account.stepup_submit": "Confirmer auprès du fournisseur et supprimer le compte",
-
   "settings.danger_zone.title": "Zone de danger",
   "settings.danger_zone.subtitle": "Supprimez définitivement votre compte. Cette action est irréversible.",
   "settings.delete_account.title": "Supprimer le compte",
   "settings.delete_account.password": "Confirmer avec le mot de passe",
   "settings.delete_account.submit": "Supprimer le compte",
-
   "settings.confirm_regenerate_recovery_code": "Régénérer votre code de récupération ? L'ancien code ne fonctionnera plus.",
   "settings.confirm_clear_data": "Supprimer tous les enregistrements du calendrier, réinitialiser votre cycle et supprimer les symptômes personnalisés ? Cette action est irréversible.",
   "settings.confirm_delete_account": "Supprimer définitivement votre compte et toutes vos données ? Cette action est irréversible.",
-
   "settings.success.password_changed": "Mot de passe modifié avec succès.",
   "settings.success.cycle_updated": "Paramètres du cycle mis à jour avec succès.",
   "settings.success.reminders_updated": "Paramètres de rappel mis à jour.",
@@ -469,12 +442,10 @@
   "settings.success.oidc_identity_linked": "Identité OIDC associée avec succès.",
   "settings.success.oidc_identity_unlinked": "Identité OIDC dissociée. Vos autres appareils ont été déconnectés.",
   "settings.success.tracking_updated": "Paramètres de suivi mis à jour.",
-
   "settings.symptoms.success.created": "Symptôme personnalisé ajouté.",
   "settings.symptoms.success.updated": "Symptôme personnalisé mis à jour.",
   "settings.symptoms.success.hidden": "Le symptôme personnalisé n'apparaît plus dans les nouvelles entrées.",
   "settings.symptoms.success.restored": "Symptôme personnalisé restauré dans le sélecteur.",
-
   "settings.error.invalid_input": "Veuillez renseigner le mot de passe actuel, le nouveau mot de passe et sa confirmation.",
   "settings.error.invalid_profile_input": "Impossible de traiter les données du profil.",
   "settings.error.display_name_too_long": "Le nom de profil doit comporter 64 caractères ou moins.",
@@ -495,7 +466,6 @@
   "settings.error.password_secure_failed": "Impossible de sécuriser votre nouveau mot de passe. Rien n'a été modifié. Veuillez réessayer.",
   "settings.error.password_update_failed": "Impossible d'enregistrer votre nouveau mot de passe. Rien n'a été modifié. Veuillez réessayer.",
   "settings.error.password_changed_sign_in_again": "Votre mot de passe a été modifié. Veuillez vous reconnecter avec votre nouveau mot de passe.",
-
   "settings.symptoms.error.name_required": "Saisissez un nom de symptôme.",
   "settings.symptoms.error.name_too_long": "Utilisez 40 caractères ou moins. Pour plus de détails, utilisez les notes.",
   "settings.symptoms.error.invalid_characters": "Utilisez uniquement du texte brut. Les balises et les chevrons ne sont pas autorisés.",
@@ -509,7 +479,6 @@
   "settings.symptoms.error.update_failed": "Échec de la mise à jour du symptôme personnalisé.",
   "settings.symptoms.error.hide_failed": "Échec du masquage du symptôme personnalisé.",
   "settings.symptoms.error.restore_failed": "Échec de la restauration du symptôme personnalisé.",
-
   "settings.tracking.title": "Suivi supplémentaire",
   "settings.tracking.subtitle": "Activez les champs réservés à la propriétaire que vous souhaitez dans l'enregistrement quotidien. Ces réglages ne changent que les nouveaux formulaires du tableau de bord et du calendrier. Les valeurs existantes restent dans votre historique privé et les exports.",
   "settings.tracking.track_bbt": "Afficher le champ TB",
@@ -542,7 +511,6 @@
   "settings.webhook.notify_period": "Prévenir avant les règles",
   "settings.webhook.notify_ovulation": "Prévenir avant l'ovulation",
   "settings.webhook.save": "Enregistrer le webhook",
-
   "webhook.reminder.period.title": "Rappel de règles",
   "webhook.reminder.period.message": "Prochaines règles estimées autour du %s.",
   "webhook.reminder.period.message_range": "Prochaines règles estimées entre le %s et le %s.",
@@ -570,26 +538,22 @@
   "settings.calendar_feed.reveal.copied": "Lien copié.",
   "settings.calendar_feed.reveal.copy_failed": "Impossible de copier le lien. Copiez-le manuellement.",
   "settings.calendar_feed.reveal.done": "Terminé — retour aux paramètres",
-  "settings.success.api_key_revoked": "Clé d'API désactivée. Plus rien ne peut se connecter avec elle.",
+  "settings.success.api_key_revoked": "Clé d'API révoquée. Plus rien ne peut se connecter avec elle.",
   "settings.error.api_key_update_failed": "Impossible de mettre à jour la clé d'API. Veuillez réessayer.",
-  "settings.api_key.title": "Clé d'API",
+  "settings.api_key.title": "Clés d'API",
   "settings.api_key.subtitle": "Permettez à un autre programme, comme une intégration Home Assistant, d'utiliser vos données de cycle avec une clé plutôt qu'avec votre mot de passe.",
-  "settings.api_key.state_off": "Aucune clé d'API n'est configurée.",
-  "settings.api_key.state_read": "Une clé d'API est active (lecture seule).",
-  "settings.api_key.state_period": "Une clé d'API est active (lecture et saisie des règles).",
+  "settings.api_key.state_off": "Aucune clé d'API pour l'instant.",
   "settings.api_key.created_label": "Créée",
-  "settings.api_key.url_hint": "La clé n'est affichée qu'une seule fois, juste après sa génération. Quiconque la possède peut faire ce que vous lui autorisez, gardez-la donc privée. Générez une nouvelle clé pour la remplacer, ou désactivez-la.",
+  "settings.api_key.url_hint": "Chaque clé n'est affichée qu'une fois, juste après sa création. Quiconque la possède peut faire tout ce que vous lui avez permis : gardez-la secrète. Donnez à chaque programme sa propre clé, pour pouvoir en révoquer une sans casser les autres.",
   "settings.api_key.scope_label": "Ce que la clé peut faire",
   "settings.api_key.scope_read": "Lecture seule",
   "settings.api_key.scope_read_hint": "Lit l'état de votre cycle, les prévisions et les jours saisis. Ne peut rien modifier.",
   "settings.api_key.scope_period": "Lire et saisir les règles",
   "settings.api_key.scope_period_hint": "Tout ce qui précède, plus le marquage du début des règles et la définition ou l'effacement du marqueur de règles et du flux d'un jour. Ne peut modifier aucun autre champ, aucun réglage ni votre compte.",
-  "settings.api_key.generate": "Générer une clé",
-  "settings.api_key.rotate": "Remplacer la clé",
-  "settings.api_key.revoke": "Désactiver la clé",
+  "settings.api_key.generate": "Créer une clé",
+  "settings.api_key.revoke": "Révoquer",
   "settings.api_key.reveal.kicker": "Clé d'API",
   "settings.api_key.reveal.title": "Votre clé d'API",
-  "settings.api_key.reveal.title_rotated": "Votre nouvelle clé d'API",
   "settings.api_key.reveal.subtitle": "Collez cette clé dans le programme qui doit se connecter à HearthCycle. Il l'envoie dans un en-tête Authorization: Bearer.",
   "settings.api_key.reveal.shown_once_warning": "Cette clé n'est affichée qu'une seule fois. Copiez-la maintenant : vous ne pourrez plus la revoir. Si vous la perdez, générez-en une nouvelle depuis les réglages.",
   "settings.api_key.reveal.copy": "Copier la clé",
@@ -659,7 +623,6 @@
   "privacy.open_source.title": "Open Source",
   "privacy.open_source.body": "HearthCycle est publié sous AGPL v3 et développé en open source sur GitHub.",
   "privacy.open_source.link": "Voir le code source sur GitHub",
-
   "dashboard.current_phase": "Phase actuelle",
   "dashboard.cycle_day": "Jour du cycle",
   "dashboard.late_cycle.beyond_range.one": "Ce cycle dure %d jour de plus que votre plage habituelle.",
@@ -677,7 +640,6 @@
   "dashboard.next_period_prompt": "Saisissez la date de début de votre dernier cycle",
   "dashboard.next_period_unknown": "inconnu",
   "dashboard.next_period_estimate_paused": "L'estimation des prochaines règles reviendra au début de votre prochain cycle.",
-
   "prediction.explainer.unpredictable_compact": "Prédictions désactivées",
   "prediction.explainer.unpredictable": "Les prédictions sont désactivées en mode cycle imprévisible. HearthCycle affiche uniquement les faits enregistrés.",
   "prediction.explainer.irregular_ranges": "Le mode cycle irrégulier utilise des plages au lieu de dates de prédiction exactes.",
@@ -685,7 +647,6 @@
   "prediction.explainer.irregular_sparse.other": "Le mode cycle irrégulier nécessite au moins %d cycles terminés avant que HearthCycle puisse afficher des plages plus stables.",
   "prediction.explainer.factor_context": "Les étiquettes récentes peuvent apporter un contexte lorsque les cycles semblent moins réguliers.",
   "prediction.explainer.details_link": "Voir les détails",
-
   "dashboard.high_fertility_badge": "Fertilité élevée",
   "dashboard.fertility_badge_warning": "Période fertile",
   "dashboard.fertile_window_after_first_cycle": "Votre fenêtre fertile apparaîtra après votre premier cycle terminé",
@@ -827,7 +788,6 @@
   "dashboard.save_message_fertile": "Enregistré. Ce jour se situe probablement dans votre fenêtre fertile estimée.",
   "dashboard.save_message_neutral": "Enregistré.",
   "dashboard.save_message_pregnancy_paused": "Enregistré. Après un test de grossesse positif, les prédictions de cycle sont en pause. En cas de saignement, de douleur ou de vertiges, consultez rapidement un médecin.",
-
   "daylog.title": "Journal quotidien",
   "daylog.save_failed": "Enregistrement impossible — vérifiez votre connexion. Votre saisie est toujours là.",
   "daylog.save_refused": "L'enregistrement a été refusé. Votre saisie est toujours là — réessayez.",
@@ -840,7 +800,6 @@
   "daylog.save_conflict": "Ce jour a été modifié sur un autre appareil. Votre modification n'a pas été enregistrée.",
   "daylog.conflict_keep_mine": "Garder la mienne",
   "daylog.conflict_take_theirs": "Prendre l'autre",
-
   "calendar.title": "Calendrier",
   "calendar.prev": "Précédent",
   "calendar.next": "Suivant",
@@ -852,6 +811,7 @@
   "calendar.edit_entry": "Modifier l'entrée",
   "calendar.delete_entry": "Supprimer l'entrée",
   "calendar.no_entry": "Aucun enregistrement conservé.",
+  "calendar.changed_by": "Dernière modification par %s",
   "calendar.select_day": "Sélectionnez un jour de ce mois pour le modifier.",
   "calendar.legend.period_recorded": "Règles (enregistrées)",
   "calendar.legend.predicted_period": "Jours de règles prédits",
@@ -872,7 +832,6 @@
   "calendar.weekday.thu": "Jeu",
   "calendar.weekday.fri": "Ven",
   "calendar.weekday.sat": "Sam",
-
   "stats.title": "Analyses",
   "stats.subtitle": "Observez comment la durée du cycle, les phases et les symptômes évoluent au fil du temps.",
   "stats.data_notice": "Les données sont encore limitées. Le tableau se précisera à mesure que vous enregistrerez davantage de cycles.",
@@ -981,18 +940,15 @@
   "not_found.subtitle": "La page a peut-être été déplacée ou n'existe plus.",
   "not_found.action_dashboard": "Aller au tableau de bord",
   "not_found.action_login": "Aller à la connexion",
-
   "confirm.delete_entry": "Voulez-vous vraiment supprimer cette entrée ?",
   "confirm.yes": "Oui, supprimer",
   "confirm.no": "Annuler",
-
   "common.yes": "Oui",
   "common.no": "Non",
   "common.back": "Retour",
   "common.home": "Accueil",
   "common.cancel": "Annuler",
   "common.close": "Fermer",
-
   "date_field.day": "Jour",
   "date_field.month": "Mois",
   "date_field.year": "Année",
@@ -1003,7 +959,6 @@
   "date_field.invalid": "Utilisez une date valide.",
   "date_field.required": "Veuillez saisir une date.",
   "date_field.out_of_range": "Choisissez une date dans la plage autorisée.",
-
   "common.days_short": "j",
   "common.saving": "Enregistrement…",
   "common.saved_at": "Enregistré à %s",
@@ -1021,23 +976,17 @@
   "common.error.internal_error": "Une erreur est survenue sur le serveur. Veuillez réessayer.",
   "common.error.service_unavailable": "Le service est indisponible pour le moment. Veuillez réessayer dans un instant.",
   "common.error.request_timeout": "Cette requête a mis trop de temps à aboutir. Veuillez réessayer.",
-
   "warning.future_date": "Cette date est dans le futur. Les données peuvent être inexactes.",
   "warning.future_cycle_start": "Les prédictions seront recalculées à l'arrivée de ce jour.",
-
   "cycle start replace required": "Confirmez le remplacement du début de cycle déjà marqué.",
   "cycle start confirmation required": "Confirmez le marquage d'un début de cycle avec un écart court.",
-
-
   "common.not_available": "-",
-
   "phases.unknown": "Inconnue",
   "phases.withheld": "Détails de fertilité non affichés",
   "phases.menstrual": "Menstruelle",
   "phases.follicular": "Folliculaire",
-  "phases.ovulation": "Ovulation",  "phases.luteal": "Lutéale",
-
-
+  "phases.ovulation": "Ovulation",
+  "phases.luteal": "Lutéale",
   "symptoms.acne": "Acné",
   "symptoms.bloating": "Ballonnements",
   "symptoms.breast_tenderness": "Sensibilité des seins",
@@ -1054,15 +1003,12 @@
   "symptom.diarrhea": "Diarrhée",
   "symptom.constipation": "Constipation",
   "symptom.swelling": "Gonflement",
-
   "auth.2fa.title": "Authentification à deux facteurs",
   "auth.2fa.description": "Saisissez le code à 6 chiffres fourni par votre application d'authentification.",
   "auth.2fa.code_label": "Code d'authentification",
   "auth.2fa.code_placeholder": "000000",
   "auth.2fa.submit_button": "Vérifier",
   "auth.2fa.lost_access": "Vous n'avez plus accès à votre application d'authentification ? Utilisez votre code de récupération.",
-
-
   "settings.2fa.title": "Authentification à deux facteurs",
   "settings.2fa.description": "Protégez votre compte avec une application d'authentification (TOTP).",
   "settings.2fa.manage_button": "Gérer l'authentification à deux facteurs",
@@ -1080,13 +1026,29 @@
   "settings.2fa.disabled_status": "Authentification à deux facteurs désactivée.",
   "settings.2fa.disable_button": "Désactiver l'authentification à deux facteurs",
   "settings.2fa.disable_confirm_password": "Confirmer avec votre mot de passe actuel",
-
   "error.totp_invalid_code": "Code d'authentification invalide. Veuillez réessayer.",
   "error.totp_session_expired": "Votre session de connexion a expiré. Veuillez vous reconnecter.",
   "error.totp_internal_error": "Une erreur est survenue. Veuillez réessayer.",
   "error.totp_too_many_attempts": "Trop de tentatives. Veuillez patienter et réessayer.",
   "error.totp_enabled_sign_in_again": "L'authentification à deux facteurs a été activée. Veuillez vous reconnecter pour continuer.",
   "error.totp_disabled_sign_in_again": "L'authentification à deux facteurs a été désactivée. Veuillez vous reconnecter pour continuer.",
-
-  "common.back_to_settings": "Retour aux paramètres"
+  "common.back_to_settings": "Retour aux paramètres",
+  "settings.api_key.last_used_label": "Dernière utilisation",
+  "settings.api_key.never_used": "jamais",
+  "settings.api_key.name_label": "Nom",
+  "settings.api_key.name_placeholder": "p. ex. Home Assistant",
+  "settings.api_key.scope_log": "Lire et noter des jours",
+  "settings.api_key.scope_log_hint": "Tout ce qui précède, plus les autres champs du jour (symptômes, humeur, température, glaire cervicale, tests de grossesse, notes) et le démarrage ou l'arrêt du mode grossesse. Ne peut modifier ni les réglages ni votre compte.",
+  "settings.api_key.scope_manage": "Noter et gérer les notifications",
+  "settings.api_key.scope_manage_hint": "Tout ce qui précède, plus les réglages des webhooks de rappel et de modification. Ne peut ni créer ni révoquer de clés, ni changer votre mot de passe, exporter vos données ou supprimer votre compte.",
+  "settings.api_key.revoke_all": "Révoquer toutes les clés",
+  "settings.change_webhook.title": "Notifications de modification",
+  "settings.change_webhook.subtitle": "HearthCycle peut appeler une URL (par exemple un webhook Home Assistant) dès qu'un jour est noté, modifié ou supprimé, pour que les programmes connectés se mettent à jour aussitôt. L'appel dit seulement que quelque chose a changé, jamais quoi.",
+  "settings.change_webhook.state_on": "Notifications envoyées à",
+  "settings.change_webhook.state_off": "Les notifications de modification sont désactivées.",
+  "settings.change_webhook.url_label": "URL du webhook",
+  "settings.change_webhook.save": "Enregistrer l'URL",
+  "settings.change_webhook.remove": "Désactiver les notifications",
+  "settings.success.change_webhook_saved": "URL des notifications de modification enregistrée.",
+  "settings.success.change_webhook_removed": "Notifications de modification désactivées."
 }

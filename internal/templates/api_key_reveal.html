@@ -9,10 +9,10 @@
 
     <div>
       <h1 class="journal-title">
-        {{if .APIKeyRotated}}{{t .Messages "settings.api_key.reveal.title_rotated"}}{{else}}{{t .Messages "settings.api_key.reveal.title"}}{{end}}
+        {{t .Messages "settings.api_key.reveal.title"}}
       </h1>
       <p class="journal-muted mt-2">{{t .Messages "settings.api_key.reveal.subtitle"}}</p>
-      <p class="field-label mt-2">{{if eq .APIKeyScope "period"}}{{t .Messages "settings.api_key.scope_period"}}{{else}}{{t .Messages "settings.api_key.scope_read"}}{{end}}</p>
+      <p class="field-label mt-2">{{.APIKeyName}} · {{template "settings_api_key_scope_label" (dict "Scope" .APIKeyScope "Messages" .Messages)}}</p>
     </div>
 
     <p class="status-error mt-4">{{t .Messages "settings.api_key.reveal.shown_once_warning"}}</p>

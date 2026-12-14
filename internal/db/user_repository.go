@@ -1240,6 +1240,9 @@ func (repo *UserRepository) UpdateRecoveryCodeHashAndRevokeSessions(ctx context.
 		}); err != nil {
 			return err
 		}
+		if err := deleteAllAPIKeysTx(tx, userID); err != nil {
+			return err
+		}
 		return runBeforeCommit(tx, userID, beforeCommit)
 	}); err != nil {
 		return err
@@ -1326,6 +1329,9 @@ func (repo *UserRepository) ForceResetPasswordAndRevokeSessions(ctx context.Cont
 		"api_key_created_at":           nil,
 		"auth_session_version":         gorm.Expr("auth_session_version + 1"),
 	}).Error; err != nil {
+		return err
+	}
+	if err := repo.DeleteAllAPIKeys(ctx, userID); err != nil {
 		return err
 	}
 	repo.advanceCalendarFeedFenceBestEffort(ctx)
@@ -1459,6 +1465,9 @@ func (repo *UserRepository) UpdatePasswordRecoveryCodeAndRevokeSessionsCAS(ctx c
 		if result.RowsAffected == 0 {
 			return ErrResetTokenAlreadyConsumed
 		}
+		if err := deleteAllAPIKeysTx(tx, userID); err != nil {
+			return err
+		}
 		return runBeforeCommit(tx, userID, beforeCommit)
 	}); err != nil {
 		return err
@@ -1577,10 +1586,15 @@ func (repo *UserRepository) UpdateCycleSettingsMovingPeriodStart(ctx context.Con
 				Order("date ASC, id ASC").Find(&entries).Error; err != nil {
 				return err
 			}
+			var cleared []time.Time
 			for _, entry := range move.ClearRows(entries) {
 				if err := tx.Where("id = ? AND user_id = ?", entry.ID, userID).Delete(&models.DailyLog{}).Error; err != nil {
 					return err
 				}
+				cleared = append(cleared, entry.Date)
+			}
+			if err := recordDayTombstones(tx, userID, cleared, time.Now()); err != nil {
+				return err
 			}
 		}
 		stamp := time.Now().UTC()
@@ -1744,6 +1758,15 @@ func (repo *UserRepository) ClearAllDataAndResetSettings(ctx context.Context, us
 		if err := tx.Where("user_id = ? AND is_builtin = ?", userID, false).Delete(&models.SymptomType{}).Error; err != nil {
 			return err
 		}
+		// The API keys go with the data (they were standing capabilities over
+		// it), the tombstones are superseded by data_reset_at, and the change
+		// webhook is cleared with the reminder one.
+		if err := deleteAllAPIKeysTx(tx, userID); err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&models.DayTombstone{}).Error; err != nil {
+			return err
+		}
 		_, err := updateFromAuthSessionVersionTx(tx, userID, expectedSessionVersion, map[string]any{
 			"cycle_length":  models.DefaultCycleLength,
 			"period_length": models.DefaultPeriodLength,
@@ -1843,6 +1866,8 @@ func (repo *UserRepository) ClearAllDataAndResetSettings(ctx context.Context, us
 			"api_key_hash":       nil,
 			"api_key_scope":      nil,
 			"api_key_created_at": nil,
+			"data_reset_at":      time.Now().UTC(),
+			"change_webhook_url": "",
 			// The two shown-once reveal marks (migration 036) are deliberately
 			// ABSENT from this map. They are not preferences and hold no health
 			// data — each records that a secret was already displayed — and NULL
@@ -1881,6 +1906,12 @@ func (repo *UserRepository) DeleteAccountAndRelatedData(ctx context.Context, use
 			return err
 		}
 		if err := tx.Where("user_id = ?", userID).Delete(&models.SymptomType{}).Error; err != nil {
+			return err
+		}
+		if err := deleteAllAPIKeysTx(tx, userID); err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&models.DayTombstone{}).Error; err != nil {
 			return err
 		}
 		// register_pickup_tokens carries no foreign key, and oidc_identities
@@ -1978,80 +2009,6 @@ func (repo *UserRepository) CompleteOnboarding(ctx context.Context, userID uint,
 			"onboarding_completed": true,
 		}).Error
 	})
-}
-
-// SaveAPIKey stores the keyed authenticator of a freshly minted API key with its
-// scope and mint time, scoped strictly to userID. It replaces any previous key,
-// which stops authenticating the moment this commits, and re-arms the
-// shown-once reveal mark in the same statement. It does not bump
-// auth_session_version: a key is a per-surface capability, not a login session.
-func (repo *UserRepository) SaveAPIKey(ctx context.Context, userID uint, mac string, scope string, createdAt time.Time) error {
-	query, err := repo.scopedUserUpdate(ctx, userID)
-	if err != nil {
-		return err
-	}
-	return query.Updates(map[string]any{
-		"api_key_hash":        mac,
-		"api_key_scope":       scope,
-		"api_key_created_at":  createdAt.UTC(),
-		"api_key_revealed_at": nil,
-	}).Error
-}
-
-// ClearAPIKey revokes the owner's API key. Idempotent.
-func (repo *UserRepository) ClearAPIKey(ctx context.Context, userID uint) error {
-	query, err := repo.scopedUserUpdate(ctx, userID)
-	if err != nil {
-		return err
-	}
-	return query.Updates(map[string]any{
-		"api_key_hash":       nil,
-		"api_key_scope":      nil,
-		"api_key_created_at": nil,
-	}).Error
-}
-
-// FindByAPIKeyMAC returns the owner whose stored authenticator equals mac. An
-// empty mac matches nothing: key-off rows carry the empty value and must never
-// be reachable by it.
-func (repo *UserRepository) FindByAPIKeyMAC(ctx context.Context, mac string) (models.User, bool, error) {
-	if mac == "" {
-		return models.User{}, false, nil
-	}
-	var user models.User
-	if err := repo.database.WithContext(ctx).Where("api_key_hash = ?", mac).First(&user).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return models.User{}, false, nil
-		}
-		return models.User{}, false, err
-	}
-	return user, true, nil
-}
-
-// ClaimAPIKeyReveal atomically claims the one-time reveal of the owner's API
-// key, scoped strictly to userID, and returns true iff this call consumed it.
-// It is ClaimCalendarFeedReveal's twin and carries the same reasoning.
-func (repo *UserRepository) ClaimAPIKeyReveal(ctx context.Context, userID uint, revealedAt time.Time) (bool, error) {
-	result := repo.database.WithContext(ctx).Model(&models.User{}).
-		Where("id = ? AND api_key_revealed_at IS NULL", userID).
-		Update("api_key_revealed_at", revealedAt.UTC())
-	if result.Error != nil {
-		return false, result.Error
-	}
-	return result.RowsAffected == 1, nil
-}
-
-// LoadAPIKeyStatus reads only the columns the settings card renders. The
-// authenticator is selected so the caller can tell a key is set, and is not
-// renderable.
-func (repo *UserRepository) LoadAPIKeyStatus(ctx context.Context, userID uint) (models.User, error) {
-	var user models.User
-	if err := repo.database.WithContext(ctx).
-		Select("id", "api_key_hash", "api_key_scope", "api_key_created_at").
-		First(&user, userID).Error; err != nil {
-		return models.User{}, err
-	}
-	return user, nil
 }
 
 // StartPregnancy declares (or re-dates) the owner's pregnancy by its estimated

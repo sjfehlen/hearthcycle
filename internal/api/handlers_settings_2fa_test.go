@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/sjfehlen/hearthcycle/internal/models"
-	"github.com/sjfehlen/hearthcycle/internal/services"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
+	"github.com/sjfehlen/hearthcycle/internal/models"
+	"github.com/sjfehlen/hearthcycle/internal/services"
 	"gorm.io/gorm"
 )
 

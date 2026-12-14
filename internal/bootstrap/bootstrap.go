@@ -50,6 +50,9 @@ type Options struct {
 	// instance every webhook column is inert, and a surface that called such a
 	// row "armed" would claim a capability the process does not have.
 	OutboundDeliveryEnabled bool
+	// WebhookBlockPrivateAddresses mirrors WEBHOOK_BLOCK_PRIVATE_ADDRESSES for
+	// the change webhook's delivery client, the same gate the reminder pass uses.
+	WebhookBlockPrivateAddresses bool
 }
 
 // i18nDisclaimerProvider adapts the i18n Manager to services.NotifyCopyProvider:
@@ -143,6 +146,8 @@ func BuildDependencies(repositories *db.Repositories, secretKey []byte, i18nMana
 	calendarFeedService := services.NewCalendarFeedService(repositories.Users, dayService, i18nDisclaimerProvider{manager: i18nManager}, secretKey)
 	calendarFeedSettingsService := services.NewCalendarFeedSettingsService(repositories.Users, secretKey)
 	apiKeyService := services.NewAPIKeyService(repositories.Users, secretKey)
+	changeFeedService := services.NewChangeFeedService(repositories.DailyLogs)
+	changeWebhookService := services.NewChangeWebhookService(repositories.Users, services.NewWebhookDeliverer(opts.WebhookBlockPrivateAddresses), secretKey)
 	dashboardViewService := services.NewDashboardViewService(statsService, viewerService, dayService)
 	exportService := services.NewExportService(dayService, symptomService)
 	importService := services.NewImportService(dailyLogs, repositories.Users, symptomService, dayLogTxRunner)
@@ -207,6 +212,8 @@ func BuildDependencies(repositories *db.Repositories, secretKey []byte, i18nMana
 		CalendarFeedService:    calendarFeedService,
 		CalendarFeedSettings:   calendarFeedSettingsService,
 		APIKeyService:          apiKeyService,
+		ChangeFeedService:      changeFeedService,
+		ChangeWebhookService:   changeWebhookService,
 		DashboardViewService:   dashboardViewService,
 		ExportService:          exportService,
 		ImportService:          importService,

@@ -2,14 +2,26 @@ package db
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/sjfehlen/hearthcycle/internal/models"
 )
 
-// API key storage (migration 042). The repository stores only the keyed
-// authenticator, hands a row back by it, arms a shown-once reveal mark on every
-// mint, and drops the key together with every other bearer credential on a
-// compromise.
+// API key storage (migration 044: api_keys). The repository stores only the
+// keyed authenticator of each key, hands a key and its owner back by it, keeps a
+// shown-once reveal mark per key, and drops every key together with every other
+// bearer credential on a compromise.
+
+func saveAPIKeyForTest(t *testing.T, repo *UserRepository, userID uint, mac string, scope string) models.APIKey {
+	t.Helper()
+	key := models.APIKey{UserID: userID, Name: "key " + mac, KeyHash: mac, Scope: scope, CreatedAt: time.Now()}
+	if err := repo.CreateAPIKey(context.Background(), &key, 20); err != nil {
+		t.Fatalf("CreateAPIKey(%s): %v", mac, err)
+	}
+	return key
+}
 
 func TestAPIKeyLifecycle(t *testing.T) {
 	ctx := context.Background()
@@ -17,51 +29,85 @@ func TestAPIKeyLifecycle(t *testing.T) {
 	user := createUserForRevealMarkTest(t, repo, "api-key-lifecycle@example.com")
 	now := time.Now().UTC().Truncate(time.Second)
 
-	if err := repo.SaveAPIKey(ctx, user.ID, "mac-one", "read", now); err != nil {
-		t.Fatalf("SaveAPIKey: %v", err)
+	first := saveAPIKeyForTest(t, repo, user.ID, "mac-one", "read")
+	second := saveAPIKeyForTest(t, repo, user.ID, "mac-two", "period")
+
+	found, key, ok, err := repo.FindByAPIKeyMAC(ctx, "mac-one")
+	if err != nil || !ok || found.ID != user.ID || key.ID != first.ID || key.Scope != "read" {
+		t.Fatalf("FindByAPIKeyMAC = %+v %+v ok=%v err=%v, want the owner and the read key", found, key, ok, err)
 	}
-	found, ok, err := repo.FindByAPIKeyMAC(ctx, "mac-one")
-	if err != nil || !ok || found.ID != user.ID || found.APIKeyScope != "read" {
-		t.Fatalf("FindByAPIKeyMAC = %+v ok=%v err=%v, want the owner with scope read", found, ok, err)
+	if _, _, ok, _ := repo.FindByAPIKeyMAC(ctx, "mac-other"); ok {
+		t.Fatal("an unknown authenticator matched a key")
 	}
-	if _, ok, _ := repo.FindByAPIKeyMAC(ctx, "mac-other"); ok {
-		t.Fatal("an unknown authenticator matched a row")
-	}
-	// A key-off row stores nothing, and the empty value must never find it.
-	if _, ok, _ := repo.FindByAPIKeyMAC(ctx, ""); ok {
-		t.Fatal("the empty authenticator matched a row")
+	if _, _, ok, _ := repo.FindByAPIKeyMAC(ctx, ""); ok {
+		t.Fatal("the empty authenticator matched a key")
 	}
 
-	status, err := repo.LoadAPIKeyStatus(ctx, user.ID)
-	if err != nil || status.APIKeyHash == "" || status.APIKeyScope != "read" || status.APIKeyCreatedAt == nil {
-		t.Fatalf("LoadAPIKeyStatus = %+v err=%v, want a configured read key with a mint time", status, err)
+	keys, err := repo.ListAPIKeys(ctx, user.ID)
+	if err != nil || len(keys) != 2 {
+		t.Fatalf("ListAPIKeys = %d keys err=%v, want 2: minting a key must not replace another", len(keys), err)
 	}
 
-	// The reveal is single use per mint, and a new mint re-arms it.
-	if claimed, err := repo.ClaimAPIKeyReveal(ctx, user.ID, now); err != nil || !claimed {
+	// The reveal is single use per key, and each key has its own.
+	if claimed, err := repo.ClaimAPIKeyReveal(ctx, user.ID, first.ID, now); err != nil || !claimed {
 		t.Fatalf("first claim = %v err=%v, want true", claimed, err)
 	}
-	if claimed, _ := repo.ClaimAPIKeyReveal(ctx, user.ID, now); claimed {
+	if claimed, _ := repo.ClaimAPIKeyReveal(ctx, user.ID, first.ID, now); claimed {
 		t.Fatal("a second claim of the same reveal succeeded")
 	}
-	if err := repo.SaveAPIKey(ctx, user.ID, "mac-two", "period", now); err != nil {
-		t.Fatalf("SaveAPIKey (replace): %v", err)
-	}
-	if _, ok, _ := repo.FindByAPIKeyMAC(ctx, "mac-one"); ok {
-		t.Fatal("the replaced key still authenticates")
-	}
-	if claimed, err := repo.ClaimAPIKeyReveal(ctx, user.ID, now); err != nil || !claimed {
-		t.Fatalf("claim after a re-mint = %v err=%v, want true", claimed, err)
+	if claimed, err := repo.ClaimAPIKeyReveal(ctx, user.ID, second.ID, now); err != nil || !claimed {
+		t.Fatalf("claim of the other key = %v err=%v, want true", claimed, err)
 	}
 
-	if err := repo.ClearAPIKey(ctx, user.ID); err != nil {
-		t.Fatalf("ClearAPIKey: %v", err)
+	// Revoking one key leaves the other working.
+	if removed, err := repo.DeleteAPIKey(ctx, user.ID, first.ID); err != nil || !removed {
+		t.Fatalf("DeleteAPIKey = %v err=%v, want true", removed, err)
 	}
-	if _, ok, _ := repo.FindByAPIKeyMAC(ctx, "mac-two"); ok {
+	if _, _, ok, _ := repo.FindByAPIKeyMAC(ctx, "mac-one"); ok {
 		t.Fatal("a revoked key still authenticates")
 	}
-	if err := repo.ClearAPIKey(ctx, user.ID); err != nil {
-		t.Fatalf("ClearAPIKey is not idempotent: %v", err)
+	if _, _, ok, _ := repo.FindByAPIKeyMAC(ctx, "mac-two"); !ok {
+		t.Fatal("revoking one key revoked the other")
+	}
+
+	if err := repo.DeleteAllAPIKeys(ctx, user.ID); err != nil {
+		t.Fatalf("DeleteAllAPIKeys: %v", err)
+	}
+	if _, _, ok, _ := repo.FindByAPIKeyMAC(ctx, "mac-two"); ok {
+		t.Fatal("a key survived revoke-all")
+	}
+	if err := repo.DeleteAllAPIKeys(ctx, user.ID); err != nil {
+		t.Fatalf("DeleteAllAPIKeys is not idempotent: %v", err)
+	}
+}
+
+func TestAPIKeyLimitAndLastUsed(t *testing.T) {
+	ctx := context.Background()
+	repo := openRevealMarkRepoForTest(t)
+	user := createUserForRevealMarkTest(t, repo, "api-key-limit@example.com")
+
+	for _, mac := range []string{"mac-a", "mac-b"} {
+		key := models.APIKey{UserID: user.ID, Name: mac, KeyHash: mac, Scope: "read", CreatedAt: time.Now()}
+		if err := repo.CreateAPIKey(ctx, &key, 2); err != nil {
+			t.Fatalf("CreateAPIKey(%s): %v", mac, err)
+		}
+	}
+	over := models.APIKey{UserID: user.ID, Name: "over", KeyHash: "mac-c", Scope: "read", CreatedAt: time.Now()}
+	if err := repo.CreateAPIKey(ctx, &over, 2); !errors.Is(err, models.ErrAPIKeyLimitReached) {
+		t.Fatalf("CreateAPIKey past the limit = %v, want ErrAPIKeyLimitReached", err)
+	}
+
+	_, key, _, _ := repo.FindByAPIKeyMAC(ctx, "mac-a")
+	used := time.Now().UTC().Truncate(time.Second)
+	if err := repo.TouchAPIKeyLastUsed(ctx, key.ID, used); err != nil {
+		t.Fatalf("TouchAPIKeyLastUsed: %v", err)
+	}
+	if err := repo.TouchAPIKeyLastUsed(ctx, key.ID, used.Add(time.Minute)); err != nil {
+		t.Fatalf("TouchAPIKeyLastUsed (again): %v", err)
+	}
+	_, key, _, _ = repo.FindByAPIKeyMAC(ctx, "mac-a")
+	if key.LastUsedAt == nil || !key.LastUsedAt.UTC().Equal(used) {
+		t.Fatalf("LastUsedAt = %v, want %v: a use within the hour must not rewrite it", key.LastUsedAt, used)
 	}
 }
 
@@ -70,19 +116,23 @@ func TestAPIKeyIsScopedToItsOwner(t *testing.T) {
 	repo := openRevealMarkRepoForTest(t)
 	first := createUserForRevealMarkTest(t, repo, "api-key-first@example.com")
 	second := createUserForRevealMarkTest(t, repo, "api-key-second@example.com")
-	now := time.Now().UTC()
 
-	if err := repo.SaveAPIKey(ctx, first.ID, "mac-first", "read", now); err != nil {
-		t.Fatalf("SaveAPIKey: %v", err)
+	key := saveAPIKeyForTest(t, repo, first.ID, "mac-first", "read")
+	if err := repo.DeleteAllAPIKeys(ctx, second.ID); err != nil {
+		t.Fatalf("DeleteAllAPIKeys on another owner: %v", err)
 	}
-	if err := repo.ClearAPIKey(ctx, second.ID); err != nil {
-		t.Fatalf("ClearAPIKey on another owner: %v", err)
+	if removed, _ := repo.DeleteAPIKey(ctx, second.ID, key.ID); removed {
+		t.Fatal("another owner revoked this key by id")
 	}
-	if _, ok, _ := repo.FindByAPIKeyMAC(ctx, "mac-first"); !ok {
-		t.Fatal("clearing another owner's key revoked this one")
+	if claimed, _ := repo.ClaimAPIKeyReveal(ctx, second.ID, key.ID, time.Now()); claimed {
+		t.Fatal("another owner claimed this key's reveal")
 	}
-	if err := repo.SaveAPIKey(ctx, 0, "mac-zero", "read", now); err == nil {
-		t.Fatal("SaveAPIKey accepted a zero owner id")
+	if _, _, ok, _ := repo.FindByAPIKeyMAC(ctx, "mac-first"); !ok {
+		t.Fatal("another owner's revoke reached this key")
+	}
+	zero := models.APIKey{UserID: 0, Name: "zero", KeyHash: "mac-zero", Scope: "read"}
+	if err := repo.CreateAPIKey(ctx, &zero, 20); err == nil {
+		t.Fatal("CreateAPIKey accepted a zero owner id")
 	}
 }
 
@@ -91,25 +141,23 @@ func TestAPIKeyIsScopedToItsOwner(t *testing.T) {
 // wipe, must leave no working key behind.
 func TestEveryCompromiseWriteRevokesTheAPIKey(t *testing.T) {
 	ctx := context.Background()
-	now := time.Now().UTC()
 
 	arm := func(t *testing.T, email string) (*UserRepository, uint) {
 		t.Helper()
 		repo := openRevealMarkRepoForTest(t)
 		user := createUserForRevealMarkTest(t, repo, email)
-		if err := repo.SaveAPIKey(ctx, user.ID, "mac-"+email, "period", now); err != nil {
-			t.Fatalf("SaveAPIKey: %v", err)
-		}
+		saveAPIKeyForTest(t, repo, user.ID, "mac-a-"+email, "period")
+		saveAPIKeyForTest(t, repo, user.ID, "mac-b-"+email, "read")
 		return repo, user.ID
 	}
 	revoked := func(t *testing.T, repo *UserRepository, userID uint, what string) {
 		t.Helper()
-		status, err := repo.LoadAPIKeyStatus(ctx, userID)
+		keys, err := repo.ListAPIKeys(ctx, userID)
 		if err != nil {
-			t.Fatalf("LoadAPIKeyStatus: %v", err)
+			t.Fatalf("ListAPIKeys: %v", err)
 		}
-		if status.APIKeyHash != "" || status.APIKeyScope != "" || status.APIKeyCreatedAt != nil {
-			t.Fatalf("%s left an API key standing: %+v", what, status)
+		if len(keys) != 0 {
+			t.Fatalf("%s left %d API keys standing", what, len(keys))
 		}
 	}
 
@@ -150,5 +198,12 @@ func TestEveryCompromiseWriteRevokesTheAPIKey(t *testing.T) {
 			t.Fatalf("ClearAllDataAndResetSettings: %v", err)
 		}
 		revoked(t, repo, userID, "the clear-data wipe")
+		user, err := repo.FindByID(ctx, userID)
+		if err != nil {
+			t.Fatalf("reload user: %v", err)
+		}
+		if user.DataResetAt == nil {
+			t.Fatal("the wipe did not record data_reset_at, so a change-feed client would never resynchronise")
+		}
 	})
 }

@@ -14,11 +14,11 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/pquerna/otp/totp"
 	"github.com/sjfehlen/hearthcycle/internal/db"
 	"github.com/sjfehlen/hearthcycle/internal/i18n"
 	"github.com/sjfehlen/hearthcycle/internal/models"
 	"github.com/sjfehlen/hearthcycle/internal/services"
-	"github.com/pquerna/otp/totp"
 	"gorm.io/gorm"
 )
 

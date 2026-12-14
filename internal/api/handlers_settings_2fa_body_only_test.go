@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp/totp"
 	"github.com/sjfehlen/hearthcycle/internal/models"
 	"github.com/sjfehlen/hearthcycle/internal/services"
-	"github.com/pquerna/otp/totp"
 )
 
 // twoFARequest describes one PUT/DELETE /api/v1/users/current/2fa call. The

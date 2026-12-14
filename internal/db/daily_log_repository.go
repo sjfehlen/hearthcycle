@@ -171,6 +171,7 @@ func findDailyLogInDayRange(query *gorm.DB, userID uint, dayStart time.Time, day
 			"cycle_factor_keys",
 			"symptom_ids",
 			"notes",
+			"changed_by",
 			"created_at",
 			"updated_at",
 		).
@@ -253,7 +254,17 @@ func (repo *DailyLogRepository) Save(ctx context.Context, entry *models.DailyLog
 }
 
 func (repo *DailyLogRepository) DeleteByUserAndDayRange(ctx context.Context, userID uint, dayStart time.Time, dayEnd time.Time) error {
-	return repo.database.WithContext(ctx).Where("user_id = ? AND date >= ? AND date < ?", userID, dayStart, dayEnd).Delete(&models.DailyLog{}).Error
+	database := repo.database.WithContext(ctx)
+	var dates []time.Time
+	if err := database.Model(&models.DailyLog{}).
+		Where("user_id = ? AND date >= ? AND date < ?", userID, dayStart, dayEnd).
+		Pluck("date", &dates).Error; err != nil {
+		return err
+	}
+	if err := database.Where("user_id = ? AND date >= ? AND date < ?", userID, dayStart, dayEnd).Delete(&models.DailyLog{}).Error; err != nil {
+		return err
+	}
+	return recordDayTombstones(database, userID, dates, time.Now())
 }
 
 // ClearLastPeriodStartOn clears users.last_period_start for userID when it

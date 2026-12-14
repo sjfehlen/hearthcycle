@@ -24,6 +24,8 @@ func (handler *Handler) withDependencies(dependencies Dependencies) *Handler {
 	handler.calendarFeedService = dependencies.CalendarFeedService
 	handler.calendarFeedSettings = dependencies.CalendarFeedSettings
 	handler.apiKeyService = dependencies.APIKeyService
+	handler.changeFeedService = dependencies.ChangeFeedService
+	handler.changeWebhookService = dependencies.ChangeWebhookService
 	handler.dashboardViewService = dependencies.DashboardViewService
 	handler.exportService = dependencies.ExportService
 	handler.importService = dependencies.ImportService

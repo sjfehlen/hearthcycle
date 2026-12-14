@@ -322,6 +322,10 @@ type User struct {
 	// SECURITY.md's Calendar Feed Subscription rows.
 	CalendarFeedLastPolledOn *time.Time `gorm:"column:calendar_feed_last_polled_on;type:date"`
 
+	// Legacy single-key columns (migration 042). Migration 044 moved every key
+	// into the api_keys table (models.APIKey) and emptied these; nothing writes
+	// them any more except the compromise arms, which still clear them.
+	//
 	// APIKeyHash is the hex HMAC of the owner's API key (migration 042). The key
 	// plaintext is never stored. Empty means no key is issued. APIKeyScope is
 	// the scope fixed when the key was minted (services.APIKeyScope*), and
@@ -332,6 +336,13 @@ type User struct {
 	APIKeyScope      string     `gorm:"column:api_key_scope"`
 	APIKeyCreatedAt  *time.Time `gorm:"column:api_key_created_at"`
 	APIKeyRevealedAt *time.Time `gorm:"column:api_key_revealed_at"`
+
+	// DataResetAt is when the owner last wiped all data (migration 044). A
+	// change-feed client whose cursor is older has to resynchronise from scratch.
+	DataResetAt *time.Time `gorm:"column:data_reset_at"`
+	// ChangeWebhookURL holds CIPHERTEXT of the URL told about day changes, aad-bound
+	// to the owner exactly like WebhookURL. Empty means no change notices.
+	ChangeWebhookURL string `gorm:"column:change_webhook_url"`
 }
 
 // CalendarFeedTokenColumns is the transport-free narrow view of the three stored

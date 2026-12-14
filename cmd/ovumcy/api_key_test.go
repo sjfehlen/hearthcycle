@@ -40,11 +40,11 @@ func mintAPIKey(t *testing.T, database *gorm.DB, userID uint, scope string) stri
 	t.Helper()
 
 	service := services.NewAPIKeyService(db.NewRepositories(database).Users, []byte(rateLimitTestSecretKey))
-	key, err := service.GenerateKey(context.Background(), userID, scope, time.Now())
+	minted, err := service.GenerateKey(context.Background(), userID, "test "+scope, scope, time.Now())
 	if err != nil {
 		t.Fatalf("GenerateKey(%s): %v", scope, err)
 	}
-	return key
+	return minted.Key
 }
 
 func keyRequest(t *testing.T, app *fiber.App, key string, method string, target string, body string) (int, string, http.Header) {
@@ -169,8 +169,8 @@ func TestAPIKeyRefusalsAreIndistinguishableAndNeverFallBackToTheCookie(t *testin
 	}
 
 	// A revoked key is refused exactly like an unknown one.
-	if err := db.NewRepositories(database).Users.ClearAPIKey(context.Background(), userID); err != nil {
-		t.Fatalf("ClearAPIKey: %v", err)
+	if err := db.NewRepositories(database).Users.DeleteAllAPIKeys(context.Background(), userID); err != nil {
+		t.Fatalf("DeleteAllAPIKeys: %v", err)
 	}
 	if status, _, _ := keyRequest(t, app, key, http.MethodGet, "/api/v1/stats/overview", ""); status != http.StatusUnauthorized {
 		t.Fatalf("a revoked key = %d, want 401", status)
@@ -181,15 +181,34 @@ func TestAPIKeyIsRefusedOnEveryRouteOutsideItsTable(t *testing.T) {
 	app, database, userID := newAPIKeyTestApp(t)
 	// The widest scope there is: if anything outside the table opens for this
 	// key it is a hole, not a scope question.
-	key := mintAPIKey(t, database, userID, services.APIKeyScopePeriod)
+	key := mintAPIKey(t, database, userID, services.APIKeyScopeManage)
 
 	listed := map[string]struct{}{
-		"GET /api/v1/stats/overview":          {},
-		"GET /api/v1/days":                    {},
-		"GET /api/v1/days/:date":              {},
-		"HEAD /api/v1/days/:date":             {},
-		"POST /api/v1/days/:date/cycle-start": {},
-		"PATCH /api/v1/days/:date":            {},
+		"GET /api/v1/api-key/current":                 {},
+		"GET /api/v1/stats/overview":                  {},
+		"GET /api/v1/changes":                         {},
+		"GET /api/v1/cycles":                          {},
+		"GET /api/v1/predictions":                     {},
+		"GET /api/v1/symptoms":                        {},
+		"GET /api/v1/users/current/settings":          {},
+		"GET /api/v1/pregnancy":                       {},
+		"GET /api/v1/pregnancy/timeline":              {},
+		"GET /api/v1/pregnancy/weeks/:week":           {},
+		"GET /api/v1/days":                            {},
+		"GET /api/v1/days/:date":                      {},
+		"HEAD /api/v1/days/:date":                     {},
+		"POST /api/v1/days/:date/cycle-start":         {},
+		"DELETE /api/v1/days/:date/cycle-start":       {},
+		"PATCH /api/v1/days/:date":                    {},
+		"PUT /api/v1/days/:date":                      {},
+		"DELETE /api/v1/days/:date":                   {},
+		"PUT /api/v1/users/current/pregnancy":         {},
+		"DELETE /api/v1/users/current/pregnancy":      {},
+		"POST /api/v1/users/current/webhook":          {},
+		"DELETE /api/v1/users/current/webhook":        {},
+		"PATCH /api/v1/users/current/reminders":       {},
+		"POST /api/v1/users/current/change-webhook":   {},
+		"DELETE /api/v1/users/current/change-webhook": {},
 	}
 	param := regexp.MustCompile(`:[A-Za-z]+\??`)
 	checked := 0
@@ -221,9 +240,9 @@ func TestCSRFSkipForAPIKeyIsLimitedToListedRoutes(t *testing.T) {
 
 	// A bearer header on a route the table does not list must not buy a CSRF
 	// skip: it is refused by CSRF, not waved through to a handler.
-	status, body, _ := keyRequest(t, app, key, http.MethodPost, "/api/v1/users/current/webhook", `{}`)
+	status, body, _ := keyRequest(t, app, key, http.MethodPost, "/api/v1/users/current/timezone", `{}`)
 	if status != http.StatusForbidden || !strings.Contains(body, "csrf_refused") {
-		t.Fatalf("POST /users/current/webhook with a bearer = %d %s, want the CSRF refusal", status, body)
+		t.Fatalf("POST /users/current/timezone with a bearer = %d %s, want the CSRF refusal", status, body)
 	}
 }
 
@@ -283,8 +302,11 @@ func TestAPIKeySettingsFlowGeneratesRevealsOnceAndRevokes(t *testing.T) {
 	if response, body := send(http.MethodPost, "/api/v1/users/current/api-key", `{"scope":"admin"}`, session); response.StatusCode != http.StatusBadRequest {
 		t.Fatalf("generate with an unknown scope = %d, want 400: %s", response.StatusCode, body)
 	}
+	if response, body := send(http.MethodPost, "/api/v1/users/current/api-key", `{"scope":"read","name":"`+strings.Repeat("x", 61)+`"}`, session); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("generate with a too-long name = %d, want 400: %s", response.StatusCode, body)
+	}
 
-	generated, body := send(http.MethodPost, "/api/v1/users/current/api-key", `{"scope":"period"}`, session)
+	generated, body := send(http.MethodPost, "/api/v1/users/current/api-key", `{"scope":"period","name":"Home Assistant"}`, session)
 	if generated.StatusCode != http.StatusOK || !strings.Contains(body, `"next_path":"/settings/api-key"`) {
 		t.Fatalf("generate = %d %s, want 200 pointing at the reveal", generated.StatusCode, body)
 	}
@@ -316,8 +338,31 @@ func TestAPIKeySettingsFlowGeneratesRevealsOnceAndRevokes(t *testing.T) {
 		t.Fatalf("the revealed key = %d, want 200: %s", status, body)
 	}
 
-	if _, body := get("/settings", session); !strings.Contains(body, `id="settings-api-key"`) || strings.Contains(body, key) {
-		t.Fatal("the settings page must show the card and never the key")
+	if _, body := get("/settings", session); !strings.Contains(body, `id="settings-api-key"`) || strings.Contains(body, key) || !strings.Contains(body, "Home Assistant") {
+		t.Fatal("the settings page must list the key by name and never show the key")
+	}
+
+	// A second key leaves the first working, and revoking it by id leaves the
+	// first working too.
+	second, body := send(http.MethodPost, "/api/v1/users/current/api-key", `{"scope":"read","name":"Script"}`, session)
+	if second.StatusCode != http.StatusOK {
+		t.Fatalf("second generate = %d: %s", second.StatusCode, body)
+	}
+	secondID := regexp.MustCompile(`"id":(\d+)`).FindStringSubmatch(body)
+	if len(secondID) < 2 {
+		t.Fatalf("the generate answer named no key id: %s", body)
+	}
+	if status, body, _ := keyRequest(t, app, key, http.MethodGet, "/api/v1/stats/overview", ""); status != http.StatusOK {
+		t.Fatalf("minting a second key broke the first = %d: %s", status, body)
+	}
+	if revokedOne, body := send(http.MethodDelete, "/api/v1/users/current/api-key/"+secondID[1], "", session); revokedOne.StatusCode != http.StatusOK {
+		t.Fatalf("revoke one = %d, want 200: %s", revokedOne.StatusCode, body)
+	}
+	if missing, _ := send(http.MethodDelete, "/api/v1/users/current/api-key/"+secondID[1], "", session); missing.StatusCode != http.StatusNotFound {
+		t.Fatalf("revoking an already revoked key = %d, want 404", missing.StatusCode)
+	}
+	if status, body, _ := keyRequest(t, app, key, http.MethodGet, "/api/v1/stats/overview", ""); status != http.StatusOK {
+		t.Fatalf("revoking the second key broke the first = %d: %s", status, body)
 	}
 
 	// A key cannot manage keys.

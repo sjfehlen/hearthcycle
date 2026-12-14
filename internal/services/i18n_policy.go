@@ -247,6 +247,8 @@ var settingsStatusTranslationKeys = map[string]string{
 	"calendar_feed_rotated":   "settings.success.calendar_feed_rotated",
 	"calendar_feed_revoked":   "settings.success.calendar_feed_revoked",
 	"api_key_revoked":         "settings.success.api_key_revoked",
+	"change_webhook_saved":    "settings.success.change_webhook_saved",
+	"change_webhook_removed":  "settings.success.change_webhook_removed",
 	"profile_updated":         "settings.success.profile_updated",
 	"profile_name_cleared":    "settings.success.profile_name_cleared",
 	"data_cleared":            "settings.success.data_cleared",

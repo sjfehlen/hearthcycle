@@ -101,6 +101,8 @@ tags:
     description: CSV / JSON / summary export. See docs/export.md.
   - name: settings
     description: Profile, account settings, and security controls.
+  - name: pregnancy
+    description: Pregnancy status, week-by-week timeline and reference cards.
 
 security:
   - sessionCookie: []
@@ -121,13 +123,23 @@ components:
       scheme: bearer
       description: |
         Per-account API key, sent as `Authorization: Bearer ovk_…`. The owner creates
-        it under **Settings → API key** and it is shown exactly once. A key carries one
-        of two scopes, fixed when it is minted:
+        keys under **Settings → API keys**; each is named, shown exactly once, and can
+        be revoked on its own. A key carries one of four ordered scopes, fixed when it
+        is minted (each includes everything before it):
 
-        - `read` — the read operations marked with this scheme.
-        - `period` — the same reads plus `POST /api/v1/days/{date}/cycle-start` and
+        - `read` — the read operations marked with this scheme: days, the change
+          feed, cycles, predictions, stats, symptoms, settings, pregnancy, and
+          `GET /api/v1/api-key/current`.
+        - `period` — plus marking or removing a cycle start
+          (`POST`/`DELETE /api/v1/days/{date}/cycle-start`) and
           `PATCH /api/v1/days/{date}` limited to the period fields (`is_period`,
           `flow` and their `base_` twins).
+        - `log` — plus every other day field and pregnancy mode.
+        - `manage` — plus the owner's notification (webhook) settings.
+
+        A key request reads dates in the timezone named by the `tz` query parameter
+        or the `X-Timezone` header, falling back to the owner's stored timezone; the
+        zone used is echoed in `X-HearthCycle-Timezone`.
 
         A key is accepted on exactly those operations; on every other route it is
         refused with `403`. A request that carries a bearer credential is
@@ -671,13 +683,19 @@ components:
       type: object
       required: [scope]
       properties:
+        name:
+          type: string
+          maxLength: 60
+          description: A label for the key, e.g. "Home Assistant". Defaults to "API key".
         scope:
           type: string
-          enum: [read, period]
+          enum: [read, period, log, manage]
           description: |
-            `read` reads cycle data only. `period` adds marking a cycle start and
-            setting or clearing the period flag and flow on a day. The scope is fixed
-            at mint: to change it, generate a new key, which replaces the old one.
+            `read` reads cycle data only. `period` adds marking or removing a cycle
+            start and setting or clearing the period flag and flow on a day. `log` adds
+            every other day field and pregnancy mode. `manage` adds the owner's
+            notification settings. The scope is fixed at mint: to change it, create a
+            new key and revoke the old one.
       additionalProperties: false
 
     ApiKeyRevealResponse:
@@ -687,14 +705,19 @@ components:
         is NEVER carried in this body (nor in any query string, redirect target or
         log). It is sealed into a one-time cookie (`ovumcy_api_key`) and shown exactly
         once on the `next_path` page.
-      required: [ok, scope, next_step, next_path]
+      required: [ok, id, name, scope, next_step, next_path]
       properties:
         ok:
           type: boolean
           enum: [true]
+        id:
+          type: integer
+          description: The new key's id, used to revoke it on its own.
+        name:
+          type: string
         scope:
           type: string
-          enum: [read, period]
+          enum: [read, period, log, manage]
         next_step:
           type: string
           enum: [api_key_reveal]
@@ -702,6 +725,298 @@ components:
           type: string
           description: Path to the one-time reveal page. Carries no secret itself.
           example: "/settings/api-key"
+      additionalProperties: false
+
+    CurrentApiKeyResponse:
+      type: object
+      description: Who a request acts for, and for a key request, which key it is.
+      required: [account, key, scopes, request_timezone]
+      properties:
+        account:
+          type: object
+          required: [display_name, timezone, language, onboarding_completed]
+          properties:
+            display_name: { type: string }
+            timezone: { type: string, description: The owner's stored IANA timezone, or empty. }
+            language: { type: string }
+            onboarding_completed: { type: boolean }
+          additionalProperties: false
+        key:
+          type: [object, "null"]
+          description: The key that authenticated the request; null for a session request.
+          required: [id, name, scope, created_at]
+          properties:
+            id: { type: integer }
+            name: { type: string }
+            scope: { type: string, enum: [read, period, log, manage] }
+            created_at: { type: string, format: date-time }
+          additionalProperties: false
+        scopes:
+          type: array
+          description: Every scope the request holds (a scope includes the ones before it).
+          items: { type: string, enum: [read, period, log, manage] }
+        request_timezone:
+          type: string
+          description: The IANA timezone this request's dates were read in.
+      additionalProperties: false
+
+    ChangeFeedResponse:
+      type: object
+      description: |
+        What changed for the owner after the `since` cursor. Apply it idempotently by
+        date: the next `cursor` overlaps the read by a few seconds so that no write is
+        lost, which means a day can be reported twice.
+      required: [days, deleted, reset, cursor]
+      properties:
+        days:
+          type: array
+          description: Days whose entry changed after the cursor, oldest change first.
+          items: { $ref: '#/components/schemas/DailyLog' }
+        deleted:
+          type: array
+          description: Dates (YYYY-MM-DD) whose entry was deleted after the cursor.
+          items: { type: string, format: date }
+        reset:
+          type: boolean
+          description: |
+            True when no cursor was sent, or the owner wiped all data after it. Drop
+            everything held and keep `days` alone.
+        cursor:
+          type: string
+          format: date-time
+          description: Send as `since` next time.
+      additionalProperties: false
+
+    CycleHistoryResponse:
+      type: object
+      required: [cycles]
+      properties:
+        cycles:
+          type: array
+          items:
+            type: object
+            required: [start, end, cycle_length, period_length, completed, uncertain]
+            properties:
+              start: { type: string, format: date }
+              end:
+                type: [string, "null"]
+                format: date
+                description: Last day of a finished cycle; null for the running one.
+              cycle_length:
+                type: [integer, "null"]
+                description: Days in a finished cycle; null for the running one.
+              days_so_far:
+                type: integer
+                description: The running cycle's day count, today included. Absent for a finished cycle.
+              period_length: { type: integer, minimum: 0 }
+              completed: { type: boolean }
+              uncertain:
+                type: boolean
+                description: The owner logged this cycle's start as uncertain.
+            additionalProperties: false
+      additionalProperties: false
+
+    PredictionDateRange:
+      type: object
+      required: [start, end]
+      properties:
+        start: { type: string, format: date }
+        end: { type: string, format: date }
+      additionalProperties: false
+
+    PredictionsResponse:
+      type: object
+      required: [from, to, days, periods, fertile_windows, ovulation_days, disclaimer]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days:
+          type: array
+          description: Only the days that carry at least one mark.
+          items:
+            type: object
+            required: [date, period_logged, period_predicted, period_start_window, pre_fertile, fertile, fertile_peak, ovulation, tentative_ovulation]
+            properties:
+              date: { type: string, format: date }
+              period_logged: { type: boolean }
+              period_predicted: { type: boolean }
+              period_start_window:
+                type: boolean
+                description: The next period may start on this day.
+              pre_fertile: { type: boolean }
+              fertile: { type: boolean }
+              fertile_peak: { type: boolean }
+              ovulation: { type: boolean }
+              tentative_ovulation: { type: boolean }
+            additionalProperties: false
+        periods:
+          type: array
+          items: { $ref: '#/components/schemas/PredictionDateRange' }
+        fertile_windows:
+          type: array
+          items: { $ref: '#/components/schemas/PredictionDateRange' }
+        ovulation_days:
+          type: array
+          items: { type: string, format: date }
+        disclaimer:
+          type: string
+          description: The medical-safety disclaimer. Render it wherever a prediction is shown.
+      additionalProperties: false
+
+    PregnancyWeekCard:
+      type: object
+      required: [week, size_comparison, size_label, length_cm, development, milestones]
+      properties:
+        week: { type: integer, minimum: 4, maximum: 42 }
+        size_comparison:
+          type: string
+          description: Stable English identifier of the size comparison, e.g. `lime`.
+        size_label:
+          type: string
+          description: The size comparison in the owner's language.
+        length_cm: { type: number }
+        development:
+          type: string
+          description: One line on this week's development, in the owner's language.
+        milestones:
+          type: array
+          description: Checks usually done around this week. Timing varies.
+          items: { type: string }
+      additionalProperties: false
+
+    PregnancyWeekCardResponse:
+      type: object
+      required: [week, disclaimer]
+      properties:
+        week: { $ref: '#/components/schemas/PregnancyWeekCard' }
+        disclaimer: { type: string }
+      additionalProperties: false
+
+    PregnancyOverviewResponse:
+      type: object
+      required: [status, disclaimer]
+      properties:
+        status: { $ref: '#/components/schemas/Pregnancy' }
+        last_period_start:
+          type: string
+          format: date
+          description: The implied first day of the last period. Absent when not pregnant.
+        this_week:
+          $ref: '#/components/schemas/PregnancyWeekCard'
+        journal:
+          type: object
+          description: What was logged since `last_period_start`. Absent when not pregnant.
+          required: [days_logged, mood_days, mood_average]
+          properties:
+            days_logged: { type: integer }
+            mood_days: { type: integer }
+            mood_average: { type: number }
+          additionalProperties: false
+        disclaimer: { type: string }
+      additionalProperties: false
+
+    PregnancyTimelineResponse:
+      type: object
+      required: [status, weeks, disclaimer]
+      properties:
+        status: { $ref: '#/components/schemas/Pregnancy' }
+        weeks:
+          type: array
+          items:
+            type: object
+            required: [week, size_comparison, size_label, length_cm, development, milestones, state, days_logged, mood_days, mood_average]
+            properties:
+              week: { type: integer }
+              size_comparison: { type: string }
+              size_label: { type: string }
+              length_cm: { type: number }
+              development: { type: string }
+              milestones:
+                type: array
+                items: { type: string }
+              state: { type: string, enum: [past, current, upcoming] }
+              days_logged: { type: integer }
+              mood_days: { type: integer }
+              mood_average: { type: number }
+            additionalProperties: false
+        disclaimer: { type: string }
+      additionalProperties: false
+
+    CurrentUserSettingsResponse:
+      type: object
+      required: [cycle, tracking, profile, notifications, pregnancy]
+      properties:
+        cycle:
+          type: object
+          required: [cycle_length, period_length, luteal_phase, auto_period_fill, irregular_cycle, unpredictable_cycle, last_period_start]
+          properties:
+            cycle_length: { type: integer }
+            period_length: { type: integer }
+            luteal_phase: { type: integer }
+            auto_period_fill: { type: boolean }
+            irregular_cycle: { type: boolean }
+            unpredictable_cycle: { type: boolean }
+            last_period_start:
+              type: [string, "null"]
+              format: date
+          additionalProperties: false
+        tracking:
+          type: object
+          required: [track_bbt, temperature_unit, track_cervical_mucus, hide_sex_chip, hide_cycle_factors, hide_notes_field, show_historical_phases]
+          properties:
+            track_bbt: { type: boolean }
+            temperature_unit: { type: string, enum: [c, f] }
+            track_cervical_mucus: { type: boolean }
+            hide_sex_chip: { type: boolean }
+            hide_cycle_factors: { type: boolean }
+            hide_notes_field: { type: boolean }
+            show_historical_phases: { type: boolean }
+          additionalProperties: false
+        profile:
+          type: object
+          required: [display_name, timezone, interface_language, week_starts_on, age_group, usage_goal]
+          properties:
+            display_name: { type: string }
+            timezone: { type: string }
+            interface_language: { type: string }
+            week_starts_on: { type: string, enum: [sunday, monday] }
+            age_group: { type: string }
+            usage_goal: { type: string }
+          additionalProperties: false
+        notifications:
+          type: object
+          required: [webhook_enabled, webhook_configured, webhook_notify_period, webhook_notify_ovulation, reminder_lead_days, change_webhook_configured]
+          properties:
+            webhook_enabled: { type: boolean }
+            webhook_configured: { type: boolean }
+            webhook_notify_period: { type: boolean }
+            webhook_notify_ovulation: { type: boolean }
+            reminder_lead_days: { type: integer }
+            change_webhook_configured: { type: boolean }
+          additionalProperties: false
+        pregnancy: { $ref: '#/components/schemas/Pregnancy' }
+      additionalProperties: false
+
+    ChangeWebhookStatusResponse:
+      type: object
+      required: [ok, status]
+      properties:
+        ok:
+          type: boolean
+          enum: [true]
+        status:
+          type: string
+          enum: [change_webhook_saved, change_webhook_removed]
+      additionalProperties: false
+
+    ChangeWebhookUpdateRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: http(s) URL to POST a change notice to. Write-only.
       additionalProperties: false
 
     ApiKeyRevoked:
@@ -1084,6 +1399,11 @@ components:
             type: integer
             format: uint64
         notes: { type: string }
+        changed_by:
+          type: string
+          description: >-
+            Who last changed the day through the API: the `X-Source` label the
+            client sent, or else the key's name. Empty for a web-app change.
         created_at:
           type: string
           format: date-time
@@ -2750,6 +3070,11 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '429': { $ref: '#/components/responses/RateLimited' }
     put:
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: log
       tags: [days]
       summary: Upsert a day's entry (owner only).
       description: |
@@ -2902,6 +3227,11 @@ paths:
                 error_detail: { key: "day changed elsewhere", category: "conflict", target: "global" }
         '429': { $ref: '#/components/responses/RateLimited' }
     delete:
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: log
       tags: [days]
       summary: Delete a single day's entry (owner only).
       description: |
@@ -3020,11 +3350,121 @@ paths:
                 error_detail: { key: "cycle start replace required", category: "conflict", target: "global" }
         '429': { $ref: '#/components/responses/RateLimited' }
 
+    delete:
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: period
+      tags: [days]
+      summary: Remove the cycle-start mark from a day (owner only).
+      description: |
+        The inverse of `POST`: clears the day's manual cycle-start mark (and its
+        uncertain flag). The period flag, flow and every other field stay as they are.
+      parameters:
+        - $ref: '#/components/parameters/DateParam'
+      responses:
+        '200':
+          description: Cycle start removed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OkResponse' }
+        '400':
+          description: The date is invalid.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: The day carries no cycle start.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              example:
+                error: "no cycle start on day"
+                error_detail: { key: "no cycle start on day", category: "not_found", target: "global" }
+        '500':
+          description: The write failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/changes:
+    get:
+      security:
+        - sessionCookie: []
+        - apiKey: []
+      x-api-key-scope: read
+      tags: [days]
+      summary: What changed since a cursor (owner only).
+      description: |
+        The change feed. Without `since` it answers every day with `reset: true`
+        (a full sync). With `since` it answers the days changed and the dates deleted
+        after it, or `reset: true` if the owner wiped all data after it. Send the
+        returned `cursor` as `since` next time.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+          description: The `cursor` from the previous answer (RFC 3339).
+      responses:
+        '200':
+          description: The changes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeFeedResponse' }
+        '400':
+          description: "`since` is not an RFC 3339 time."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              example:
+                error: "invalid change cursor"
+                error_detail: { key: "invalid change cursor", category: "validation", target: "global" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500':
+          description: The read failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/api-key/current:
+    get:
+      security:
+        - sessionCookie: []
+        - apiKey: []
+      x-api-key-scope: read
+      tags: [settings]
+      summary: Describe the account and the key a request uses (owner only).
+      description: |
+        Answers the owner's display name, stored timezone, language and onboarding
+        state, and for a key request the key's id, name and scope plus every scope it
+        holds. Never returns a key. Answers for a key even before onboarding is
+        finished, so a client can explain why nothing else works yet.
+      responses:
+        '200':
+          description: The account and key.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentApiKeyResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
   # =========================================================================
   # symptoms
   # =========================================================================
   /api/v1/symptoms:
     get:
+      security:
+        - sessionCookie: []
+        - apiKey: []
+      x-api-key-scope: read
       tags: [symptoms]
       summary: List symptoms for the current user.
       responses:
@@ -3149,6 +3589,202 @@ paths:
   # =========================================================================
   # stats
   # =========================================================================
+  /api/v1/cycles:
+    get:
+      security:
+        - sessionCookie: []
+        - apiKey: []
+      x-api-key-scope: read
+      tags: [stats]
+      summary: List the owner's cycles (owner only).
+      description: |
+        Every cycle the owner recorded, oldest first: finished cycles with their
+        length, then the running cycle with its day count. With `from`/`to`, only
+        cycles that start inside the range. Read from the last five years.
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CycleHistoryResponse' }
+        '400':
+          description: A date is invalid, or `to` is before `from`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500':
+          description: The read failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/predictions:
+    get:
+      security:
+        - sessionCookie: []
+        - apiKey: []
+      x-api-key-scope: read
+      tags: [stats]
+      summary: The projected calendar over a date range (owner only).
+      description: |
+        Every day the calendar marks between `from` and `to` (default: today and
+        the 90 days after it, at most 366 days), plus the predicted periods and
+        fertile windows folded into ranges. The same projection the calendar
+        draws, so whatever the calendar withholds is withheld here.
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PredictionsResponse' }
+        '400':
+          description: A date is invalid, `to` is before `from`, or the range is longer than 366 days.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500':
+          description: The read failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/pregnancy:
+    get:
+      security:
+        - sessionCookie: []
+        - apiKey: []
+      x-api-key-scope: read
+      tags: [pregnancy]
+      summary: Pregnancy status, this week and the journal totals (owner only).
+      description: |
+        `status` is `{"active": false}` when no pregnancy is declared, and the rest
+        is then absent. Reference text is in the owner's interface language.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PregnancyOverviewResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500':
+          description: The read failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/pregnancy/timeline:
+    get:
+      security:
+        - sessionCookie: []
+        - apiKey: []
+      x-api-key-scope: read
+      tags: [pregnancy]
+      summary: The pregnancy week by week (owner only).
+      description: |
+        Every week from week 4, past, current and upcoming, with the journal
+        figures for every week already begun.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PregnancyTimelineResponse' }
+        '409':
+          description: No pregnancy is declared.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              example:
+                error: "no active pregnancy"
+                error_detail: { key: "no active pregnancy", category: "conflict", target: "global" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500':
+          description: The read failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/pregnancy/weeks/{week}:
+    get:
+      security:
+        - sessionCookie: []
+        - apiKey: []
+      x-api-key-scope: read
+      tags: [pregnancy]
+      summary: The reference card for one gestational week (owner only).
+      description: |
+        Fixed reference text for week 4 to 42; it needs no declared pregnancy.
+      parameters:
+        - name: week
+          in: path
+          required: true
+          schema: { type: integer, minimum: 4, maximum: 42 }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PregnancyWeekCardResponse' }
+        '400':
+          description: The week is not a number from 4 to 42.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              example:
+                error: "invalid pregnancy week"
+                error_detail: { key: "invalid pregnancy week", category: "validation", target: "global" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/users/current/settings:
+    get:
+      security:
+        - sessionCookie: []
+        - apiKey: []
+      x-api-key-scope: read
+      tags: [settings]
+      summary: The owner's cycle and tracking settings (owner only).
+      description: |
+        Carries no secret: webhooks are reported as configured or not, never by URL.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentUserSettingsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
   /api/v1/stats/overview:
     get:
       security:
@@ -3473,6 +4109,11 @@ paths:
 
   /api/v1/users/current/webhook:
     post:
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: manage
       tags: [settings]
       summary: Update webhook notification settings (owner only).
       description: |
@@ -3543,6 +4184,11 @@ paths:
                 error: "failed to load settings"
                 error_detail: { key: "failed to load settings", category: "internal", target: "global" }
     delete:
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: manage
       tags: [settings]
       summary: Withdraw the stored webhook endpoint (owner only).
       description: |
@@ -3597,10 +4243,10 @@ paths:
   /api/v1/users/current/api-key:
     post:
       tags: [settings]
-      summary: Generate (or replace) the API key (owner only).
+      summary: Create a named API key (owner only).
       description: |
-        Mints an API key with the chosen scope for the owner. If a key already exists
-        this replaces it and the previous key stops working immediately. The key is a
+        Mints a named API key with the chosen scope for the owner. Other keys keep
+        working; revoke one with `DELETE /api/v1/users/current/api-key/{id}`. The key is a
         **write-only secret**: it is NEVER returned in the response body, a query
         string, a redirect target or any log. It is sealed into a one-time cookie and
         revealed exactly once on the reveal page; JSON clients receive only the
@@ -3627,7 +4273,7 @@ paths:
         '303':
           description: "Browser redirect to the one-time reveal page (`/settings/api-key`) when `Accept: application/json` is not set."
         '400':
-          description: The scope is missing or is not `read` or `period`.
+          description: The scope is missing or unknown, or the name is longer than 60 characters.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ApiError' }
@@ -3645,6 +4291,14 @@ paths:
               example:
                 error: "csrf_refused"
                 error_detail: { key: "csrf_refused", category: "forbidden", target: "global" }
+        '409':
+          description: The owner already holds the maximum number of keys (20).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              example:
+                error: "api key limit reached"
+                error_detail: { key: "api key limit reached", category: "conflict", target: "global" }
         '500':
           description: Key generation or persistence failed. Carries no key.
           content:
@@ -3656,9 +4310,9 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
     delete:
       tags: [settings]
-      summary: Revoke the API key (owner only).
+      summary: Revoke every API key (owner only).
       description: |
-        Turns the owner's key off. Anything using it is refused with `401` from the
+        Turns all of the owner's keys off. Anything using one is refused with `401` from the
         next request. Idempotent. Carries no secret. Session-only, like generate.
       security:
         - sessionCookie: []
@@ -3690,6 +4344,142 @@ paths:
               example:
                 error: "failed to update api key"
                 error_detail: { key: "failed to update api key", category: "internal", target: "global" }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/users/current/api-key/{id}:
+    delete:
+      tags: [settings]
+      summary: Revoke one API key (owner only).
+      description: |
+        Turns one of the owner's keys off, leaving the others working. Session-only.
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Key revoked.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKeyRevoked' }
+        '303':
+          description: "Browser redirect back to `/settings` when `Accept: application/json` is not set."
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: |
+            The caller is not the owner, or the request was refused before the handler runs
+            (CSRF) with the `csrf_refused` key.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '404':
+          description: The owner holds no key with this id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              example:
+                error: "api key not found"
+                error_detail: { key: "api key not found", category: "not_found", target: "global" }
+        '500':
+          description: Persistence failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/users/current/change-webhook:
+    post:
+      tags: [settings]
+      summary: Set the change webhook URL (owner only).
+      description: |
+        Stores a URL that HearthCycle POSTs a small notice to whenever a day is
+        logged, changed or deleted (debounced). The notice carries no health data:
+        the receiver reads `GET /api/v1/changes` with its key. The URL is write-only
+        and encrypted at rest. Delivery follows `WEBHOOK_BLOCK_PRIVATE_ADDRESSES`.
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeWebhookUpdateRequest' }
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [change_webhook_url]
+              properties:
+                change_webhook_url: { type: string, format: uri }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeWebhookStatusResponse' }
+        '303':
+          description: "Browser redirect back to `/settings` when `Accept: application/json` is not set."
+        '400':
+          description: The URL is missing or not a valid http(s) URL.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              example:
+                error: "invalid change webhook url"
+                error_detail: { key: "invalid change webhook url", category: "validation", target: "global" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: |
+            The caller is not the owner, or the request was refused before the handler runs
+            (CSRF) with the `csrf_refused` key.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '500':
+          description: Persistence failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      tags: [settings]
+      summary: Turn change notices off (owner only).
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: manage
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeWebhookStatusResponse' }
+        '303':
+          description: "Browser redirect back to `/settings` when `Accept: application/json` is not set."
+        '400':
+          description: The request was malformed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: |
+            The caller is not the owner, or the request was refused before the handler runs
+            (CSRF) with the `csrf_refused` key.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '500':
+          description: Persistence failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /api/v1/users/current/calendar-feed:
@@ -3884,6 +4674,11 @@ paths:
 
   /api/v1/users/current/reminders:
     patch:
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: manage
       tags: [settings]
       summary: Update reminder lead days (owner only).
       description: >-
@@ -3918,6 +4713,11 @@ paths:
 
   /api/v1/users/current/pregnancy:
     put:
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: log
       tags: [settings]
       summary: Declare or re-date a pregnancy (owner only).
       description: >-
@@ -3945,6 +4745,11 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '429': { $ref: '#/components/responses/RateLimited' }
     delete:
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: log
       tags: [settings]
       summary: End the pregnancy (owner only).
       description: >-

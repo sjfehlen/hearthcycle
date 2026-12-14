@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,9 +13,10 @@ import (
 
 // API key — settings lifecycle and one-time reveal.
 //
-// Two OwnerOnly, CSRF-protected endpoints manage the owner's key:
-//   - POST   /api/v1/users/current/api-key → GenerateAPIKey (mint, or replace)
-//   - DELETE /api/v1/users/current/api-key → RevokeAPIKey
+// Three OwnerOnly, CSRF-protected endpoints manage the owner's keys:
+//   - POST   /api/v1/users/current/api-key     → GenerateAPIKey (mint a named key)
+//   - DELETE /api/v1/users/current/api-key     → RevokeAPIKey (revoke every key)
+//   - DELETE /api/v1/users/current/api-key/:id → RevokeAPIKeyByID (revoke one)
 //
 // Neither is reachable with an API key (middleware_api_key.go lists the only
 // routes a key may use), so a leaked key cannot mint, replace or revoke keys.
@@ -23,11 +25,13 @@ import (
 // a JSON or HTML body or a redirect query: it seals the key into a one-time
 // cookie and redirects to a dedicated reveal page that shows it exactly once,
 // the once-ness decided by users.api_key_revealed_at (migration 042) and not by
-// the cookie retraction. Revoke carries no secret. Nothing here logs the key.
+// the cookie retraction (per key since migration 044: api_keys.revealed_at).
+// Revoke carries no secret. Nothing here logs the key.
 
 var (
-	apiKeyGenerateMutation = accountMutationKind{action: "settings.api_key_generate", target: "api_key"}
-	apiKeyRevokeMutation   = accountMutationKind{action: "settings.api_key_revoke", target: "api_key"}
+	apiKeyGenerateMutation  = accountMutationKind{action: "settings.api_key_generate", target: "api_key"}
+	apiKeyRevokeMutation    = accountMutationKind{action: "settings.api_key_revoke", target: "api_key"}
+	apiKeyRevokeOneMutation = accountMutationKind{action: "settings.api_key_revoke_one", target: "api_key"}
 )
 
 // apiKeyRevealEgress tags the one-time reveal of the key. The key is a standing
@@ -46,21 +50,24 @@ const (
 var apiKeyRevealCookieSpec = sealedCookieSpec{name: apiKeyRevealCookieName, path: "/"}
 
 type apiKeyInput struct {
+	Name  string `json:"name" form:"name"`
 	Scope string `json:"scope" form:"scope"`
 }
 
 type apiKeyRevealPayload struct {
 	UserID    uint      `json:"uid"`
+	KeyID     uint      `json:"kid"`
 	Key       string    `json:"key"`
+	Name      string    `json:"name"`
 	Scope     string    `json:"scope"`
-	Rotated   bool      `json:"rotated,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
 type apiKeyRevealState struct {
-	Key     string
-	Scope   string
-	Rotated bool
+	KeyID uint
+	Key   string
+	Name  string
+	Scope string
 }
 
 func settingsAPIKeyUpdateErrorSpec() APIErrorSpec {
@@ -71,9 +78,21 @@ func settingsAPIKeyInvalidScopeErrorSpec() APIErrorSpec {
 	return globalErrorSpec(fiber.StatusBadRequest, APIErrorCategoryValidation, "invalid api key scope")
 }
 
-// GenerateAPIKey mints a key with the chosen scope, replacing any previous one
-// (which stops working at once), seals it for a single reveal and redirects to
-// the reveal page.
+func settingsAPIKeyInvalidNameErrorSpec() APIErrorSpec {
+	return globalErrorSpec(fiber.StatusBadRequest, APIErrorCategoryValidation, "invalid api key name")
+}
+
+func settingsAPIKeyLimitErrorSpec() APIErrorSpec {
+	return globalErrorSpec(fiber.StatusConflict, APIErrorCategoryConflict, "api key limit reached")
+}
+
+func settingsAPIKeyNotFoundErrorSpec() APIErrorSpec {
+	return globalErrorSpec(fiber.StatusNotFound, APIErrorCategoryNotFound, "api key not found")
+}
+
+// GenerateAPIKey mints a named key with the chosen scope, leaving the owner's
+// other keys alone, seals it for a single reveal and redirects to the reveal
+// page.
 func (handler *Handler) GenerateAPIKey(c fiber.Ctx) error {
 	user, ok := currentUser(c)
 	if !ok {
@@ -85,33 +104,31 @@ func (handler *Handler) GenerateAPIKey(c fiber.Ctx) error {
 		return handler.failAccountMutation(c, apiKeyGenerateMutation, settingsAPIKeyInvalidScopeErrorSpec())
 	}
 
-	// Whether this replaces a key is read before the write so the reveal page can
-	// say which it is. A read fault is not allowed to decide it: the page copy
-	// would be wrong, so the mint is refused instead.
-	before, err := handler.apiKeyService.BuildKeyStatus(c.Context(), user.ID)
+	minted, err := handler.apiKeyService.GenerateKey(c.Context(), user.ID, input.Name, input.Scope, handler.clockNow())
 	if err != nil {
-		return handler.failAccountMutation(c, apiKeyGenerateMutation, settingsAPIKeyUpdateErrorSpec())
-	}
-
-	key, err := handler.apiKeyService.GenerateKey(c.Context(), user.ID, input.Scope, handler.clockNow())
-	if err != nil {
-		if errors.Is(err, services.ErrAPIKeyScopeInvalid) {
+		switch {
+		case errors.Is(err, services.ErrAPIKeyScopeInvalid):
 			return handler.failAccountMutation(c, apiKeyGenerateMutation, settingsAPIKeyInvalidScopeErrorSpec())
+		case errors.Is(err, services.ErrAPIKeyNameInvalid):
+			return handler.failAccountMutation(c, apiKeyGenerateMutation, settingsAPIKeyInvalidNameErrorSpec())
+		case errors.Is(err, services.ErrAPIKeyLimitReached):
+			return handler.failAccountMutation(c, apiKeyGenerateMutation, settingsAPIKeyLimitErrorSpec())
 		}
 		return handler.failAccountMutation(c, apiKeyGenerateMutation, settingsAPIKeyUpdateErrorSpec())
 	}
-	scope, _ := services.ParseAPIKeyScope(input.Scope)
-	if err := handler.setAPIKeyRevealCookie(c, user.ID, key, scope, before.Configured); err != nil {
+	if err := handler.setAPIKeyRevealCookie(c, user.ID, minted); err != nil {
 		return handler.failAccountMutation(c, apiKeyGenerateMutation, settingsAPIKeyUpdateErrorSpec())
 	}
 
-	handler.logAccountMutationSuccess(c, apiKeyGenerateMutation, securityEventField("scope", scope))
+	handler.logAccountMutationSuccess(c, apiKeyGenerateMutation, securityEventField("scope", minted.Info.Scope))
 
 	if acceptsJSON(c) {
 		// JSON clients are told where the one-time reveal is, never handed the key.
 		return c.JSON(fiber.Map{
 			"ok":        true,
-			"scope":     scope,
+			"id":        minted.Info.ID,
+			"name":      minted.Info.Name,
+			"scope":     minted.Info.Scope,
 			"next_step": "api_key_reveal",
 			"next_path": apiKeyRevealPath,
 		})
@@ -119,16 +136,43 @@ func (handler *Handler) GenerateAPIKey(c fiber.Ctx) error {
 	return redirectToPath(c, apiKeyRevealPath)
 }
 
-// RevokeAPIKey turns the owner's key off. It carries no secret.
+// RevokeAPIKey turns every key of the owner off. It carries no secret.
 func (handler *Handler) RevokeAPIKey(c fiber.Ctx) error {
 	user, ok := currentUser(c)
 	if !ok {
 		return handler.failAccountMutation(c, apiKeyRevokeMutation, unauthorizedErrorSpec())
 	}
-	if err := handler.apiKeyService.RevokeKey(c.Context(), user.ID); err != nil {
+	if err := handler.apiKeyService.RevokeAllKeys(c.Context(), user.ID); err != nil {
 		return handler.failAccountMutation(c, apiKeyRevokeMutation, settingsAPIKeyUpdateErrorSpec())
 	}
 	handler.logAccountMutationSuccess(c, apiKeyRevokeMutation)
+
+	const status = "api_key_revoked"
+	if acceptsJSON(c) {
+		return c.JSON(fiber.Map{"ok": true, "status": status})
+	}
+	handler.setFlashCookie(c, FlashPayload{SettingsSuccess: status})
+	return redirectOrJSON(c, "/settings")
+}
+
+// RevokeAPIKeyByID turns one of the owner's keys off. A key the owner does not
+// hold is a 404, whoever holds it.
+func (handler *Handler) RevokeAPIKeyByID(c fiber.Ctx) error {
+	user, ok := currentUser(c)
+	if !ok {
+		return handler.failAccountMutation(c, apiKeyRevokeOneMutation, unauthorizedErrorSpec())
+	}
+	keyID, err := strconv.ParseUint(strings.TrimSpace(c.Params("id")), 10, 32)
+	if err != nil || keyID == 0 {
+		return handler.failAccountMutation(c, apiKeyRevokeOneMutation, settingsAPIKeyNotFoundErrorSpec())
+	}
+	if err := handler.apiKeyService.RevokeKey(c.Context(), user.ID, uint(keyID)); err != nil {
+		if errors.Is(err, services.ErrAPIKeyNotFound) {
+			return handler.failAccountMutation(c, apiKeyRevokeOneMutation, settingsAPIKeyNotFoundErrorSpec())
+		}
+		return handler.failAccountMutation(c, apiKeyRevokeOneMutation, settingsAPIKeyUpdateErrorSpec())
+	}
+	handler.logAccountMutationSuccess(c, apiKeyRevokeOneMutation)
 
 	const status = "api_key_revoked"
 	if acceptsJSON(c) {
@@ -153,7 +197,7 @@ func (handler *Handler) ShowAPIKeyRevealPage(c fiber.Ctx) error {
 		return c.Redirect().Status(fiber.StatusSeeOther).To("/settings")
 	}
 
-	claimed, err := handler.apiKeyService.ClaimKeyReveal(c.Context(), user.ID, time.Now())
+	claimed, err := handler.apiKeyService.ClaimKeyReveal(c.Context(), user.ID, state.KeyID, time.Now())
 	if err != nil || !claimed {
 		if err != nil {
 			handler.logEgressFailure(c, apiKeyRevealEgress, "reveal_claim_failed") // codecov:ignore -- the claim errors only on a storage fault, which AuthRequired's own user load reaches first
@@ -169,8 +213,8 @@ func (handler *Handler) ShowAPIKeyRevealPage(c fiber.Ctx) error {
 	return handler.render(c, "api_key_reveal", fiber.Map{
 		"Title":          localizedPageTitle(currentMessages(c), "meta.title.api_key", "HearthCycle | API key"),
 		"APIKey":         state.Key,
+		"APIKeyName":     state.Name,
 		"APIKeyScope":    state.Scope,
-		"APIKeyRotated":  state.Rotated,
 		"HideNavigation": true,
 	})
 }
@@ -185,17 +229,17 @@ func (handler *Handler) refuseAPIKeyRevealRequest(c fiber.Ctx, reason string) er
 	return c.Redirect().Status(fiber.StatusSeeOther).To("/settings")
 }
 
-func (handler *Handler) setAPIKeyRevealCookie(c fiber.Ctx, userID uint, key string, scope string, rotated bool) error {
-	if userID == 0 {
+func (handler *Handler) setAPIKeyRevealCookie(c fiber.Ctx, userID uint, minted services.MintedAPIKey) error {
+	if userID == 0 || minted.Info.ID == 0 {
 		handler.clearAPIKeyRevealCookie(c)
-		return errors.New("api key reveal requires an owner id")
+		return errors.New("api key reveal requires an owner id and a key id")
 	}
-	if strings.TrimSpace(key) == "" {
+	if strings.TrimSpace(minted.Key) == "" {
 		handler.clearAPIKeyRevealCookie(c)
 		return errors.New("api key is required")
 	}
 	expiresAt := time.Now().Add(apiKeyRevealCookieTTL)
-	serialized, err := json.Marshal(apiKeyRevealPayload{UserID: userID, Key: key, Scope: scope, Rotated: rotated, ExpiresAt: expiresAt})
+	serialized, err := json.Marshal(apiKeyRevealPayload{UserID: userID, KeyID: minted.Info.ID, Key: minted.Key, Name: minted.Info.Name, Scope: minted.Info.Scope, ExpiresAt: expiresAt})
 	if err != nil {
 		return err // codecov:ignore -- json.Marshal of a fixed struct does not fail
 	}
@@ -218,12 +262,13 @@ func (handler *Handler) readAPIKeyRevealState(c fiber.Ctx, userID uint) apiKeyRe
 	payload := apiKeyRevealPayload{}
 	if err := json.Unmarshal(decoded, &payload); err != nil ||
 		strings.TrimSpace(payload.Key) == "" ||
+		payload.KeyID == 0 ||
 		!sealedPayloadBelongsToSession(payload.UserID, userID) ||
 		time.Now().After(payload.ExpiresAt) {
 		handler.clearAPIKeyRevealCookie(c)
 		return apiKeyRevealState{}
 	}
-	return apiKeyRevealState{Key: strings.TrimSpace(payload.Key), Scope: payload.Scope, Rotated: payload.Rotated}
+	return apiKeyRevealState{KeyID: payload.KeyID, Key: strings.TrimSpace(payload.Key), Name: payload.Name, Scope: payload.Scope}
 }
 
 func (handler *Handler) clearAPIKeyRevealCookie(c fiber.Ctx) {

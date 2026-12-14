@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sjfehlen/hearthcycle/internal/services"
 	"github.com/pquerna/otp/totp"
+	"github.com/sjfehlen/hearthcycle/internal/services"
 )
 
 // The code that confirms a 2FA enrollment has been shown to the owner and typed

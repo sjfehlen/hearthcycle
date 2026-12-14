@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp/totp"
 	"github.com/sjfehlen/hearthcycle/internal/models"
 	"github.com/sjfehlen/hearthcycle/internal/services"
-	"github.com/pquerna/otp/totp"
 )
 
 func TestVerifyTOTP2FAEnrollment_MissingPassword_DoesNotEnable(t *testing.T) {

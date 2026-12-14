@@ -28,6 +28,7 @@ type dayResponse struct {
 	CycleFactorKeys []string  `json:"cycle_factor_keys"`
 	SymptomIDs      []uint    `json:"symptom_ids"`
 	Notes           string    `json:"notes"`
+	ChangedBy       string    `json:"changed_by"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }
@@ -40,6 +41,7 @@ func newDayResponse(entry models.DailyLog) dayResponse {
 		ID:              entry.ID,
 		UserID:          entry.UserID,
 		Date:            services.CalendarDayKey(entry.Date),
+		ChangedBy:       entry.ChangedBy,
 		IsPeriod:        entry.IsPeriod,
 		CycleStart:      entry.CycleStart,
 		IsUncertain:     entry.IsUncertain,

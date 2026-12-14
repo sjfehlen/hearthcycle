@@ -44,8 +44,11 @@ type DailyLog struct {
 	CycleFactorKeys []string  `gorm:"column:cycle_factor_keys;serializer:json"`
 	SymptomIDs      []uint    `gorm:"serializer:json"`
 	Notes           string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// ChangedBy names who last changed the day through the API: the X-Source
+	// label the client sent, or the key's name. Empty for a web-app change.
+	ChangedBy string `gorm:"column:changed_by;not null;default:''"`
+	CreatedAt time.Time
+	UpdatedAt time.Time
 
 	// HasSpottingSymptom is read-time context, never persisted: the owner's
 	// built-in "Spotting" symptom is among SymptomIDs. A symptom is a per-owner

@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/sjfehlen/hearthcycle/internal/httpx"
+	"github.com/sjfehlen/hearthcycle/internal/models"
 	"github.com/sjfehlen/hearthcycle/internal/services"
 )
 
@@ -32,6 +34,16 @@ import (
 
 const (
 	contextAPIKeyScopeKey = "current_api_key_scope"
+	contextAPIKeyInfoKey  = "current_api_key_info"
+
+	// apiKeyTimezoneQuery and apiKeyTimezoneHeader let a key request name the
+	// timezone its dates are read in. Without either, the owner's stored
+	// timezone applies (see resolveAPIKeyRequestTimezone).
+	apiKeyTimezoneQuery  = "tz"
+	apiKeyTimezoneHeader = "X-Timezone"
+	// apiKeyTimezoneResponseHeader reports the timezone a key request was
+	// answered in, so a client can tell which "today" it got.
+	apiKeyTimezoneResponseHeader = "X-HearthCycle-Timezone"
 
 	apiKeyBearerScheme = "bearer"
 	apiKeyScopeErrKey  = "api key scope" // #nosec G101 -- error spec key, not a credential.
@@ -40,19 +52,41 @@ const (
 type apiKeyRoute struct {
 	method   string
 	segments []string
-	// minScope is the weakest scope that may use the route. The two scopes are
-	// ordered: period includes everything read does.
+	// minScope is the weakest scope that may use the route. Scopes are
+	// ordered (services.APIKeyScopeAllows): read < period < log < manage.
 	minScope string
+	// allowBeforeOnboarding lets the route answer for an owner who has not
+	// finished onboarding.
+	allowBeforeOnboarding bool
 }
 
 // apiKeyRoutes is the allowlist. ":date" stands for one path segment.
 var apiKeyRoutes = []apiKeyRoute{
-	{fiber.MethodGet, []string{"api", "v1", "stats", "overview"}, services.APIKeyScopeRead},
-	{fiber.MethodGet, []string{"api", "v1", "days"}, services.APIKeyScopeRead},
-	{fiber.MethodGet, []string{"api", "v1", "days", ":date"}, services.APIKeyScopeRead},
-	{fiber.MethodHead, []string{"api", "v1", "days", ":date"}, services.APIKeyScopeRead},
-	{fiber.MethodPost, []string{"api", "v1", "days", ":date", "cycle-start"}, services.APIKeyScopePeriod},
-	{fiber.MethodPatch, []string{"api", "v1", "days", ":date"}, services.APIKeyScopePeriod},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "api-key", "current"}, minScope: services.APIKeyScopeRead, allowBeforeOnboarding: true},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "stats", "overview"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "changes"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "cycles"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "predictions"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "symptoms"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "users", "current", "settings"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "pregnancy"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "pregnancy", "timeline"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "pregnancy", "weeks", ":week"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "days"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodGet, segments: []string{"api", "v1", "days", ":date"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodHead, segments: []string{"api", "v1", "days", ":date"}, minScope: services.APIKeyScopeRead},
+	{method: fiber.MethodPost, segments: []string{"api", "v1", "days", ":date", "cycle-start"}, minScope: services.APIKeyScopePeriod},
+	{method: fiber.MethodDelete, segments: []string{"api", "v1", "days", ":date", "cycle-start"}, minScope: services.APIKeyScopePeriod},
+	{method: fiber.MethodPatch, segments: []string{"api", "v1", "days", ":date"}, minScope: services.APIKeyScopePeriod},
+	{method: fiber.MethodPut, segments: []string{"api", "v1", "days", ":date"}, minScope: services.APIKeyScopeLog},
+	{method: fiber.MethodDelete, segments: []string{"api", "v1", "days", ":date"}, minScope: services.APIKeyScopeLog},
+	{method: fiber.MethodPut, segments: []string{"api", "v1", "users", "current", "pregnancy"}, minScope: services.APIKeyScopeLog},
+	{method: fiber.MethodDelete, segments: []string{"api", "v1", "users", "current", "pregnancy"}, minScope: services.APIKeyScopeLog},
+	{method: fiber.MethodPost, segments: []string{"api", "v1", "users", "current", "webhook"}, minScope: services.APIKeyScopeManage},
+	{method: fiber.MethodDelete, segments: []string{"api", "v1", "users", "current", "webhook"}, minScope: services.APIKeyScopeManage},
+	{method: fiber.MethodPatch, segments: []string{"api", "v1", "users", "current", "reminders"}, minScope: services.APIKeyScopeManage},
+	{method: fiber.MethodPost, segments: []string{"api", "v1", "users", "current", "change-webhook"}, minScope: services.APIKeyScopeManage},
+	{method: fiber.MethodDelete, segments: []string{"api", "v1", "users", "current", "change-webhook"}, minScope: services.APIKeyScopeManage},
 }
 
 // apiKeyDayPatchFields are the only members an API-key PATCH of a day may name:
@@ -93,7 +127,7 @@ func matchAPIKeyRoute(method string, wirePath string, routed string) (apiKeyRout
 		}
 		matched := true
 		for index, want := range route.segments {
-			if segments[index] == "" || (want != ":date" && want != segments[index]) {
+			if segments[index] == "" || (!strings.HasPrefix(want, ":") && want != segments[index]) {
 				matched = false
 				break
 			}
@@ -122,14 +156,7 @@ func IsAPIKeyRequest(c fiber.Ctx) bool {
 }
 
 func apiKeyScopeAllows(scope string, required string) bool {
-	switch required {
-	case services.APIKeyScopeRead:
-		return scope == services.APIKeyScopeRead || scope == services.APIKeyScopePeriod
-	case services.APIKeyScopePeriod:
-		return scope == services.APIKeyScopePeriod
-	default:
-		return false
-	}
+	return services.APIKeyScopeAllows(scope, required)
 }
 
 func apiKeyScopeErrorSpec() APIErrorSpec {
@@ -143,10 +170,17 @@ func currentAPIKeyScope(c fiber.Ctx) (string, bool) {
 	return scope, ok
 }
 
+// currentAPIKeyInfo returns the key that authenticated this request, or false
+// for a request authenticated by session cookie.
+func currentAPIKeyInfo(c fiber.Ctx) (services.APIKeyInfo, bool) {
+	info, ok := c.Locals(contextAPIKeyInfoKey).(services.APIKeyInfo)
+	return info, ok
+}
+
 // authRequiredByAPIKey is AuthRequired for a request that presented a bearer
 // credential.
 func (handler *Handler) authRequiredByAPIKey(c fiber.Ctx, presented string) error {
-	user, scope, ok, err := handler.apiKeyService.ResolveKey(c.Context(), presented)
+	user, keyInfo, ok, err := handler.apiKeyService.ResolveKey(c.Context(), presented, handler.clockNow())
 	if err != nil {
 		// A fault is not a refusal: the key may be good.
 		handler.logSecurityEvent(c, "auth.api_key", "failure", securityEventField("reason", "key resolve failed"))
@@ -158,6 +192,7 @@ func (handler *Handler) authRequiredByAPIKey(c fiber.Ctx, presented string) erro
 		return handler.respondGlobalMappedError(c, unauthorizedErrorSpec())
 	}
 
+	scope := keyInfo.Scope
 	route, listed := apiKeyRouteForRequest(c)
 	if !listed || !apiKeyScopeAllows(scope, route.minScope) {
 		spec := apiKeyScopeErrorSpec()
@@ -167,12 +202,13 @@ func (handler *Handler) authRequiredByAPIKey(c fiber.Ctx, presented string) erro
 
 	c.Locals(contextUserKey, &user)
 	c.Locals(contextAPIKeyScopeKey, scope)
-	// An owner who has not finished onboarding has no cycle to read or write, and
-	// onboarding is a page flow a key has no part in.
-	if services.RequiresOnboarding(&user) {
+	c.Locals(contextAPIKeyInfoKey, keyInfo)
+	// The key-information route answers before onboarding is done, so a client
+	// can tell the owner why nothing else works yet.
+	if !route.allowBeforeOnboarding && services.RequiresOnboarding(&user) {
 		return handler.respondGlobalMappedError(c, onboardingRequiredErrorSpec())
 	}
-	handler.resolveOwnerRequestTimezone(c)
+	handler.resolveAPIKeyRequestTimezone(c, &user)
 	return c.Next()
 }
 
@@ -180,7 +216,8 @@ func (handler *Handler) authRequiredByAPIKey(c fiber.Ctx, presented string) erro
 // fields. A request authenticated by session is untouched: this guards only what
 // a period-scoped key may write, and the full-day editor keeps its reach.
 func (handler *Handler) RestrictAPIKeyDayPatch(c fiber.Ctx) error {
-	if _, byKey := currentAPIKeyScope(c); !byKey {
+	scope, byKey := currentAPIKeyScope(c)
+	if !byKey {
 		return c.Next()
 	}
 	// A form body or a query string is read by other paths in the day writer
@@ -192,6 +229,11 @@ func (handler *Handler) RestrictAPIKeyDayPatch(c fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &members); err != nil {
 		return handler.respondGlobalMappedError(c, invalidPayloadErrorSpec())
 	}
+	// The log scope and above may name every day field; only the period
+	// scope is held to the period members.
+	if apiKeyScopeAllows(scope, services.APIKeyScopeLog) {
+		return c.Next()
+	}
 	for name := range members {
 		if _, allowed := apiKeyDayPatchFields[name]; !allowed {
 			spec := apiKeyScopeErrorSpec()
@@ -200,4 +242,30 @@ func (handler *Handler) RestrictAPIKeyDayPatch(c fiber.Ctx) error {
 		}
 	}
 	return c.Next()
+}
+
+// resolveAPIKeyRequestTimezone picks the timezone a key request's dates are read
+// in: the tz query parameter, else the X-Timezone header, else the legacy
+// timezone header, else the owner's stored timezone, else the server's. A key
+// request never sets the timezone cookie, and an invalid value falls through to
+// the next source rather than failing the request.
+func (handler *Handler) resolveAPIKeyRequestTimezone(c fiber.Ctx, user *models.User) {
+	fallback := handler.location
+	if user != nil {
+		if location, _, ok := parseRequestTimezone(user.Timezone); ok {
+			fallback = location
+		}
+	}
+	location := fallback
+	for _, candidate := range []string{c.Query(apiKeyTimezoneQuery), c.Get(apiKeyTimezoneHeader), c.Get(timezoneHeaderName)} {
+		if parsed, _, ok := parseRequestTimezone(candidate); ok {
+			location = parsed
+			break
+		}
+	}
+	if location == nil {
+		location = time.UTC
+	}
+	c.Locals(contextLocationKey, location)
+	c.Set(apiKeyTimezoneResponseHeader, location.String())
 }

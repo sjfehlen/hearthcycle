@@ -23,6 +23,8 @@ func mapDayRangeError(err error) APIErrorSpec {
 
 func mapDayUpsertError(err error) APIErrorSpec {
 	switch {
+	case errors.Is(err, services.ErrNoCycleStartOnDay):
+		return globalErrorSpec(fiber.StatusNotFound, APIErrorCategoryNotFound, "no cycle start on day")
 	case errors.Is(err, services.ErrManualCycleStartDateInvalid):
 		return globalErrorSpec(fiber.StatusBadRequest, APIErrorCategoryValidation, "invalid cycle start day")
 	case errors.Is(err, services.ErrDayPregnancyTestDateInvalid):

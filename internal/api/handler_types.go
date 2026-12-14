@@ -46,6 +46,8 @@ type Handler struct {
 	calendarFeedService  *services.CalendarFeedService
 	calendarFeedSettings *services.CalendarFeedSettingsService
 	apiKeyService        *services.APIKeyService
+	changeFeedService    *services.ChangeFeedService
+	changeWebhookService *services.ChangeWebhookService
 	dashboardViewService *services.DashboardViewService
 	exportService        *services.ExportService
 	importService        *services.ImportService

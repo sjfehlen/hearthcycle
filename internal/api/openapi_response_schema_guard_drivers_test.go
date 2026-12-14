@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,8 +16,8 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/sjfehlen/hearthcycle/internal/models"
 	"github.com/pquerna/otp/totp"
+	"github.com/sjfehlen/hearthcycle/internal/models"
 	"gorm.io/gorm"
 )
 
@@ -486,6 +487,74 @@ func openAPIResponseSchemaGuardTable() []openAPIResponseSchemaGuardEntry {
 			status, body := owner.send(t, http.MethodPost, "/api/v1/users/current/api-key", map[string]string{"scope": "read"})
 			requireSchemaGuardStatus(t, "seed POST /api/v1/users/current/api-key", status, body, http.StatusOK)
 			return owner.send(t, http.MethodDelete, "/api/v1/users/current/api-key", nil)
+		}},
+		{operation: "DELETE /api/v1/users/current/api-key/{id}", drive: func(t *testing.T) (int, []byte) {
+			owner := newSchemaGuardOwner(t)
+			status, body := owner.send(t, http.MethodPost, "/api/v1/users/current/api-key", map[string]string{"scope": "read", "name": "Schema guard"})
+			requireSchemaGuardStatus(t, "seed POST /api/v1/users/current/api-key", status, body, http.StatusOK)
+			created := struct {
+				ID uint `json:"id"`
+			}{}
+			if err := json.Unmarshal(body, &created); err != nil || created.ID == 0 {
+				t.Fatalf("seed POST /api/v1/users/current/api-key answered no id (%v): %s", err, body)
+			}
+			return owner.send(t, http.MethodDelete, fmt.Sprintf("/api/v1/users/current/api-key/%d", created.ID), nil)
+		}},
+		{operation: "GET /api/v1/api-key/current", drive: func(t *testing.T) (int, []byte) {
+			return newSchemaGuardOwner(t).send(t, http.MethodGet, "/api/v1/api-key/current", nil)
+		}},
+		{operation: "GET /api/v1/changes", drive: func(t *testing.T) (int, []byte) {
+			owner := newSchemaGuardOwner(t)
+			owner.seedDay(t, schemaGuardDay(2))
+			return owner.send(t, http.MethodGet, "/api/v1/changes", nil)
+		}},
+		{operation: "DELETE /api/v1/days/{date}/cycle-start", drive: func(t *testing.T) (int, []byte) {
+			owner := newSchemaGuardOwner(t)
+			owner.seedDay(t, schemaGuardDay(2))
+			status, body := owner.send(t, http.MethodPost, "/api/v1/days/"+schemaGuardDay(2)+"/cycle-start", nil)
+			requireSchemaGuardStatus(t, "seed POST /api/v1/days/{date}/cycle-start", status, body, http.StatusOK)
+			return owner.send(t, http.MethodDelete, "/api/v1/days/"+schemaGuardDay(2)+"/cycle-start", nil)
+		}},
+		{operation: "GET /api/v1/cycles", drive: func(t *testing.T) (int, []byte) {
+			owner := newSchemaGuardOwner(t)
+			owner.seedDay(t, schemaGuardDay(40))
+			owner.seedDay(t, schemaGuardDay(39))
+			owner.seedDay(t, schemaGuardDay(12))
+			owner.seedDay(t, schemaGuardDay(11))
+			return owner.send(t, http.MethodGet, "/api/v1/cycles", nil)
+		}},
+		{operation: "GET /api/v1/predictions", drive: func(t *testing.T) (int, []byte) {
+			owner := newSchemaGuardOwner(t)
+			owner.seedDay(t, schemaGuardDay(12))
+			owner.seedDay(t, schemaGuardDay(11))
+			return owner.send(t, http.MethodGet, "/api/v1/predictions", nil)
+		}},
+		{operation: "GET /api/v1/users/current/settings", drive: func(t *testing.T) (int, []byte) {
+			return newSchemaGuardOwner(t).send(t, http.MethodGet, "/api/v1/users/current/settings", nil)
+		}},
+		{operation: "GET /api/v1/pregnancy", drive: func(t *testing.T) (int, []byte) {
+			owner := newSchemaGuardOwner(t)
+			status, body := owner.send(t, http.MethodPut, "/api/v1/users/current/pregnancy", map[string]string{"due_date": schemaGuardToday.AddDate(0, 0, 150).Format("2006-01-02")})
+			requireSchemaGuardStatus(t, "seed PUT /api/v1/users/current/pregnancy", status, body, http.StatusOK)
+			return owner.send(t, http.MethodGet, "/api/v1/pregnancy", nil)
+		}},
+		{operation: "GET /api/v1/pregnancy/timeline", drive: func(t *testing.T) (int, []byte) {
+			owner := newSchemaGuardOwner(t)
+			status, body := owner.send(t, http.MethodPut, "/api/v1/users/current/pregnancy", map[string]string{"due_date": schemaGuardToday.AddDate(0, 0, 150).Format("2006-01-02")})
+			requireSchemaGuardStatus(t, "seed PUT /api/v1/users/current/pregnancy", status, body, http.StatusOK)
+			return owner.send(t, http.MethodGet, "/api/v1/pregnancy/timeline", nil)
+		}},
+		{operation: "GET /api/v1/pregnancy/weeks/{week}", drive: func(t *testing.T) (int, []byte) {
+			return newSchemaGuardOwner(t).send(t, http.MethodGet, "/api/v1/pregnancy/weeks/20", nil)
+		}},
+		{operation: "POST /api/v1/users/current/change-webhook", drive: func(t *testing.T) (int, []byte) {
+			return newSchemaGuardOwner(t).send(t, http.MethodPost, "/api/v1/users/current/change-webhook", map[string]string{"url": "https://hooks.example.test/hearthcycle"})
+		}},
+		{operation: "DELETE /api/v1/users/current/change-webhook", drive: func(t *testing.T) (int, []byte) {
+			owner := newSchemaGuardOwner(t)
+			status, body := owner.send(t, http.MethodPost, "/api/v1/users/current/change-webhook", map[string]string{"url": "https://hooks.example.test/hearthcycle"})
+			requireSchemaGuardStatus(t, "seed POST /api/v1/users/current/change-webhook", status, body, http.StatusOK)
+			return owner.send(t, http.MethodDelete, "/api/v1/users/current/change-webhook", nil)
 		}},
 		{operation: "POST /api/v1/users/current/calendar-feed", drive: func(t *testing.T) (int, []byte) {
 			return newSchemaGuardOwner(t).send(t, http.MethodPost, "/api/v1/users/current/calendar-feed", nil)

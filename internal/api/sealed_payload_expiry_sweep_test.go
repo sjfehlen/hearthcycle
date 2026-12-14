@@ -207,7 +207,10 @@ var sealedCookieExpiryProbes = map[string]sealedCookieExpiryProbe{
 	apiKeyRevealCookieName: {
 		mint: func(handler *Handler, c fiber.Ctx) error {
 			return handler.setAPIKeyRevealCookie(
-				c, sealedExpirySweepUserID, "ovk_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "read", false)
+				c, sealedExpirySweepUserID, services.MintedAPIKey{
+					Key:  "ovk_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+					Info: services.APIKeyInfo{ID: 1, Name: "Sweep key", Scope: "read"},
+				})
 		},
 		honours: func(handler *Handler, c fiber.Ctx) bool {
 			return strings.TrimSpace(handler.readAPIKeyRevealState(c, sealedExpirySweepUserID).Key) != ""

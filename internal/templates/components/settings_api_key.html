@@ -1,9 +1,11 @@
+{{define "settings_api_key_scope_label"}}{{if eq .Scope "manage"}}{{t .Messages "settings.api_key.scope_manage"}}{{else if eq .Scope "log"}}{{t .Messages "settings.api_key.scope_log"}}{{else if eq .Scope "period"}}{{t .Messages "settings.api_key.scope_period"}}{{else}}{{t .Messages "settings.api_key.scope_read"}}{{end}}{{end}}
+
 {{define "settings_api_key_section_content"}}
   {{/* The API key card is its own section, deliberately outside the egress
-       ledger: it holds a credential the owner hands to another program, not an
+       ledger: it holds credentials the owner hands to other programs, not an
        outbound delivery the app makes. It answers with plain form posts and a
-       redirect, so it works without script, and it never renders the key: the
-       key is shown once on /settings/api-key, right after it is generated. */}}
+       redirect, so it works without script, and it never renders a key: each
+       key is shown once on /settings/api-key, right after it is created. */}}
   <details class="card settings-section p-4 sm:p-5 space-y-4" id="settings-api-key" data-settings-section open>
     <summary class="settings-section-summary">
       <h2 class="journal-subtitle"><span aria-hidden="true">{{template "icon" "broadcast"}}</span> {{t .Messages "settings.api_key.title"}}</h2>
@@ -11,33 +13,63 @@
 
     <div>
       <p class="journal-muted mt-1 text-sm">{{t .Messages "settings.api_key.subtitle"}}</p>
-      <p class="field-label mt-2">
-        {{if not .APIKey.Configured}}{{t .Messages "settings.api_key.state_off"}}{{else if eq .APIKey.Scope "period"}}{{t .Messages "settings.api_key.state_period"}}{{else}}{{t .Messages "settings.api_key.state_read"}}{{end}}
-      </p>
-      {{if and .APIKey.Configured .APIKey.CreatedISO}}
-      <p class="journal-muted text-sm">{{t .Messages "settings.api_key.created_label"}} <time datetime="{{.APIKey.CreatedISO}}">{{.APIKey.CreatedText}}</time></p>
-      {{end}}
+      {{if not .APIKey.Configured}}<p class="field-label mt-2">{{t .Messages "settings.api_key.state_off"}}</p>{{end}}
       <p class="journal-muted mt-1 text-sm">{{t .Messages "settings.api_key.url_hint"}}</p>
     </div>
 
+    {{if .APIKey.Configured}}
+    <ul class="space-y-3" data-api-key-list>
+      {{range .APIKey.Keys}}
+      <li class="flex flex-wrap items-start justify-between gap-3 border-b border-black/5 pb-3" data-api-key-id="{{.ID}}">
+        <div class="text-sm">
+          <p class="field-label">{{.Name}}</p>
+          <p class="journal-muted">{{template "settings_api_key_scope_label" (dict "Scope" .Scope "Messages" $.Messages)}}</p>
+          {{if .CreatedISO}}<p class="journal-muted">{{t $.Messages "settings.api_key.created_label"}} <time datetime="{{.CreatedISO}}">{{.CreatedText}}</time></p>{{end}}
+          <p class="journal-muted">{{t $.Messages "settings.api_key.last_used_label"}} {{if .LastUsedISO}}<time datetime="{{.LastUsedISO}}">{{.LastUsedText}}</time>{{else}}{{t $.Messages "settings.api_key.never_used"}}{{end}}</p>
+        </div>
+        <form action="/api/v1/users/current/api-key/{{.ID}}" method="post">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <input type="hidden" name="day_form_account" value="{{$.DayFormAccount}}">
+          <input type="hidden" name="_method" value="DELETE">
+          <button type="submit" class="btn-secondary">{{t $.Messages "settings.api_key.revoke"}}</button>
+        </form>
+      </li>
+      {{end}}
+    </ul>
+    {{end}}
+
+    {{if not .APIKey.AtLimit}}
     <form action="/api/v1/users/current/api-key" method="post" class="space-y-3">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <input type="hidden" name="day_form_account" value="{{.DayFormAccount}}">
+      <label class="block text-sm">
+        <span class="field-label">{{t .Messages "settings.api_key.name_label"}}</span>
+        <input type="text" name="name" maxlength="60" class="input mt-1 w-full" placeholder="{{t .Messages "settings.api_key.name_placeholder"}}">
+      </label>
       <fieldset class="space-y-2">
         <legend class="field-label">{{t .Messages "settings.api_key.scope_label"}}</legend>
         <label class="flex items-start gap-2 text-sm">
-          <input type="radio" name="scope" value="read" {{if ne .APIKey.Scope "period"}}checked{{end}}>
+          <input type="radio" name="scope" value="read" checked>
           <span><span class="field-label">{{t .Messages "settings.api_key.scope_read"}}</span><br><span class="journal-muted">{{t .Messages "settings.api_key.scope_read_hint"}}</span></span>
         </label>
         <label class="flex items-start gap-2 text-sm">
-          <input type="radio" name="scope" value="period" {{if eq .APIKey.Scope "period"}}checked{{end}}>
+          <input type="radio" name="scope" value="period">
           <span><span class="field-label">{{t .Messages "settings.api_key.scope_period"}}</span><br><span class="journal-muted">{{t .Messages "settings.api_key.scope_period_hint"}}</span></span>
+        </label>
+        <label class="flex items-start gap-2 text-sm">
+          <input type="radio" name="scope" value="log">
+          <span><span class="field-label">{{t .Messages "settings.api_key.scope_log"}}</span><br><span class="journal-muted">{{t .Messages "settings.api_key.scope_log_hint"}}</span></span>
+        </label>
+        <label class="flex items-start gap-2 text-sm">
+          <input type="radio" name="scope" value="manage">
+          <span><span class="field-label">{{t .Messages "settings.api_key.scope_manage"}}</span><br><span class="journal-muted">{{t .Messages "settings.api_key.scope_manage_hint"}}</span></span>
         </label>
       </fieldset>
       <div class="settings-form-actions">
-        <button type="submit" class="btn-secondary">{{if .APIKey.Configured}}{{t .Messages "settings.api_key.rotate"}}{{else}}{{t .Messages "settings.api_key.generate"}}{{end}}</button>
+        <button type="submit" class="btn-secondary">{{t .Messages "settings.api_key.generate"}}</button>
       </div>
     </form>
+    {{end}}
 
     {{if .APIKey.Configured}}
     <form action="/api/v1/users/current/api-key" method="post">
@@ -45,9 +77,36 @@
       <input type="hidden" name="day_form_account" value="{{.DayFormAccount}}">
       <input type="hidden" name="_method" value="DELETE">
       <div class="settings-form-actions">
-        <button type="submit" class="btn-secondary">{{t .Messages "settings.api_key.revoke"}}</button>
+        <button type="submit" class="btn-secondary">{{t .Messages "settings.api_key.revoke_all"}}</button>
       </div>
     </form>
     {{end}}
+
+    <div class="space-y-2 border-t border-black/5 pt-4" id="settings-change-webhook">
+      <h3 class="field-label">{{t .Messages "settings.change_webhook.title"}}</h3>
+      <p class="journal-muted text-sm">{{t .Messages "settings.change_webhook.subtitle"}}</p>
+      <p class="journal-muted text-sm">{{if .ChangeWebhook.Configured}}{{t .Messages "settings.change_webhook.state_on"}} {{.ChangeWebhook.Host}}{{else}}{{t .Messages "settings.change_webhook.state_off"}}{{end}}</p>
+      <form action="/api/v1/users/current/change-webhook" method="post" class="space-y-2">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="day_form_account" value="{{.DayFormAccount}}">
+        <label class="block text-sm">
+          <span class="field-label">{{t .Messages "settings.change_webhook.url_label"}}</span>
+          <input type="url" name="change_webhook_url" autocomplete="off" class="input mt-1 w-full" placeholder="http://homeassistant.local:8123/api/webhook/…">
+        </label>
+        <div class="settings-form-actions">
+          <button type="submit" class="btn-secondary">{{t .Messages "settings.change_webhook.save"}}</button>
+        </div>
+      </form>
+      {{if .ChangeWebhook.Configured}}
+      <form action="/api/v1/users/current/change-webhook" method="post">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="day_form_account" value="{{.DayFormAccount}}">
+        <input type="hidden" name="_method" value="DELETE">
+        <div class="settings-form-actions">
+          <button type="submit" class="btn-secondary">{{t .Messages "settings.change_webhook.remove"}}</button>
+        </div>
+      </form>
+      {{end}}
+    </div>
   </details>
 {{end}}

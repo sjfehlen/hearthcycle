@@ -1250,3 +1250,33 @@ func (service *DayService) refreshDerivedCycleSettings(ctx context.Context, user
 		log.Printf("refreshDerivedCycleSettings: update luteal_phase for user %d failed: %v", userID, err)
 	}
 }
+
+// ErrNoCycleStartOnDay is returned when removing a cycle start from a day that
+// does not carry one.
+var ErrNoCycleStartOnDay = errors.New("no cycle start on day")
+
+// UnmarkCycleStart removes the manual cycle-start mark (and its uncertain flag)
+// from one day, leaving the day's period flag, flow and every other field as
+// they are. It is the inverse of MarkCycleStartManually.
+func (service *DayService) UnmarkCycleStart(ctx context.Context, userID uint, day time.Time, now time.Time, location *time.Location) error {
+	dayStart, dayEnd := DayRange(day, location)
+	if err := service.withinTransaction(ctx, func(txLogs DayLogRepository) error {
+		entry, found, err := txLogs.FindByUserAndDayRangeForUpdate(ctx, userID, dayStart, dayEnd)
+		if err != nil {
+			return wrapManualCycleStartFailure(err)
+		}
+		if !found || !entry.CycleStart {
+			return ErrNoCycleStartOnDay
+		}
+		entry.CycleStart = false
+		entry.IsUncertain = false
+		if err := txLogs.Save(ctx, &entry); err != nil {
+			return wrapManualCycleStartFailure(err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	service.refreshDerivedCycleSettings(ctx, userID, now, location)
+	return nil
+}

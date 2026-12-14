@@ -79,6 +79,7 @@ func registerV1APIRoutes(app *fiber.App, handler *Handler) {
 
 	usersCurrent := users.Group("/current", handler.AuthRequired)
 	usersCurrent.Get("", handler.OwnerOnly, handler.GetCurrentUser)
+	usersCurrent.Get("/settings", handler.OwnerOnly, handler.GetCurrentUserSettings)
 	usersCurrent.Delete("", handler.OwnerOnly, handler.DeleteAccount)
 	// Every settings write below that is not gated on a credential the request
 	// itself carries (the password routes further down) refuses a page rendered
@@ -93,8 +94,11 @@ func registerV1APIRoutes(app *fiber.App, handler *Handler) {
 	usersCurrent.Delete("/calendar-feed", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(calendarFeedRevokeMutation), handler.RevokeCalendarFeed)
 	usersCurrent.Post("/api-key", handler.OwnerOnly, handler.RefuseAccountSettingsFormFromAnotherAccount(apiKeyGenerateMutation), handler.GenerateAPIKey)
 	usersCurrent.Delete("/api-key", handler.OwnerOnly, handler.RefuseAccountSettingsFormFromAnotherAccount(apiKeyRevokeMutation), handler.RevokeAPIKey)
+	usersCurrent.Delete("/api-key/:id", handler.OwnerOnly, handler.RefuseAccountSettingsFormFromAnotherAccount(apiKeyRevokeOneMutation), handler.RevokeAPIKeyByID)
+	usersCurrent.Post("/change-webhook", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(changeWebhookSaveMutation), handler.UpdateChangeWebhook)
+	usersCurrent.Delete("/change-webhook", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(changeWebhookRemoveMutation), handler.RemoveChangeWebhook)
 	usersCurrent.Post("/timezone", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(timezoneSettingsMutation), handler.UpdateTimezone)
-	usersCurrent.Patch("/cycle", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(cycleSettingsMutation), handler.UpdateCycleSettings)
+	usersCurrent.Patch("/cycle", handler.OwnerOnly, handler.NotifyDayChanges, handler.RefuseSettingsFormFromAnotherAccount(cycleSettingsMutation), handler.UpdateCycleSettings)
 	usersCurrent.Patch("/reminders", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(reminderSettingsMutation), handler.UpdateReminderSettings)
 	usersCurrent.Put("/pregnancy", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(pregnancyStartMutation), handler.StartPregnancy)
 	usersCurrent.Delete("/pregnancy", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(pregnancyEndMutation), handler.EndPregnancy)
@@ -104,7 +108,7 @@ func registerV1APIRoutes(app *fiber.App, handler *Handler) {
 	usersCurrent.Put("/2fa", handler.OwnerOnly, handler.VerifyTOTP2FAEnrollment)
 	usersCurrent.Delete("/2fa", handler.OwnerOnly, handler.DisableTOTP2FA)
 	usersCurrent.Post("/data-wipe/validate", handler.OwnerOnly, handler.ValidateClearDataPassword)
-	usersCurrent.Post("/data-wipe", handler.OwnerOnly, handler.ClearAllData)
+	usersCurrent.Post("/data-wipe", handler.OwnerOnly, handler.NotifyDayChanges, handler.ClearAllData)
 	usersCurrent.Post("/data-wipe/step-up", handler.OwnerOnly, handler.StartClearDataStepupReauth)
 	usersCurrent.Post("/deletion/step-up", handler.OwnerOnly, handler.StartDeleteAccountStepupReauth)
 	// Authenticated settings path for linking a NEW OIDC identity: the public
@@ -116,7 +120,7 @@ func registerV1APIRoutes(app *fiber.App, handler *Handler) {
 	usersCurrent.Post("/oidc/link/step-up", handler.OwnerOnly, handler.StartOIDCIdentityLinkStepup)
 	usersCurrent.Delete("/oidc/identities/:id", handler.OwnerOnly, handler.UnlinkOIDCIdentity)
 
-	onboarding := v1.Group("/onboarding", handler.AuthRequired)
+	onboarding := v1.Group("/onboarding", handler.AuthRequired, handler.NotifyDayChanges)
 	onboarding.Post("/steps/1", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(onboardingCycleStartMutation), handler.OnboardingStep1)
 	onboarding.Post("/steps/2", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(onboardingCycleMutation), handler.OnboardingStep2)
 	onboarding.Post("/complete", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(onboardingCompleteMutation), handler.OnboardingComplete)
@@ -130,7 +134,24 @@ func registerV1APIRoutes(app *fiber.App, handler *Handler) {
 	passwordResets.Post("", handler.ForgotPassword)
 	passwordResets.Post("/redeem", handler.ResetPassword)
 
-	days := v1.Group("/days", handler.AuthRequired)
+	apiKey := v1.Group("/api-key", handler.AuthRequired)
+	apiKey.Get("/current", handler.OwnerOnly, handler.GetCurrentAPIKey)
+
+	changes := v1.Group("/changes", handler.AuthRequired)
+	changes.Get("", handler.OwnerOnly, handler.GetChanges)
+
+	cycles := v1.Group("/cycles", handler.AuthRequired)
+	cycles.Get("", handler.OwnerOnly, handler.GetCycles)
+
+	predictions := v1.Group("/predictions", handler.AuthRequired)
+	predictions.Get("", handler.OwnerOnly, handler.GetPredictions)
+
+	pregnancy := v1.Group("/pregnancy", handler.AuthRequired)
+	pregnancy.Get("", handler.OwnerOnly, handler.GetPregnancy)
+	pregnancy.Get("/timeline", handler.OwnerOnly, handler.GetPregnancyTimeline)
+	pregnancy.Get("/weeks/:week", handler.OwnerOnly, handler.GetPregnancyWeek)
+
+	days := v1.Group("/days", handler.AuthRequired, handler.NotifyDayChanges)
 	days.Get("", handler.OwnerOnly, handler.GetDays)
 	days.Head("/:date", handler.OwnerOnly, handler.CheckDayExists)
 	days.Get("/:date", handler.OwnerOnly, handler.GetDay)
@@ -138,6 +159,7 @@ func registerV1APIRoutes(app *fiber.App, handler *Handler) {
 	days.Patch("/:date", handler.OwnerOnly, handler.RestrictAPIKeyDayPatch, handler.RefuseDayFormFromAnotherAccount(dayUpsertMutation), handler.PatchDay)
 	days.Delete("/:date", handler.OwnerOnly, handler.RefuseDayFormFromAnotherAccount(dayDeleteMutation), handler.DeleteDay)
 	days.Post("/:date/cycle-start", handler.OwnerOnly, handler.RefuseDayFormFromAnotherAccount(cycleStartMarkMutation), handler.MarkCycleStart)
+	days.Delete("/:date/cycle-start", handler.OwnerOnly, handler.RefuseDayFormFromAnotherAccount(cycleStartUnmarkMutation), handler.UnmarkCycleStart)
 
 	symptoms := v1.Group("/symptoms", handler.AuthRequired)
 	symptoms.Get("", handler.OwnerOnly, handler.GetSymptoms)
@@ -154,7 +176,7 @@ func registerV1APIRoutes(app *fiber.App, handler *Handler) {
 	exports.Get("/csv", handler.ExportCSV)
 	exports.Get("/json", handler.ExportJSON)
 
-	imports := v1.Group("/imports", handler.AuthRequired)
+	imports := v1.Group("/imports", handler.AuthRequired, handler.NotifyDayChanges)
 	imports.Post("/json", handler.OwnerOnly, handler.RefuseSettingsFormFromAnotherAccount(dayImportMutation), handler.ImportJSON)
 }
 
