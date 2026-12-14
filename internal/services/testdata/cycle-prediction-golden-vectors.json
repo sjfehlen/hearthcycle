@@ -1,0 +1,131 @@
+{
+  "$comment": "Shared golden vectors for cycle prediction. Single source of truth consumed by BOTH the TypeScript reference test (src/services/cycle-prediction-reference.test.ts) and, by design, ovumcy-web's Go reference test (internal/services/cycles_reference_test.go). The two prediction implementations — cycle-prediction-policy.ts and cycles.go — are hand-parallel ports; these vectors enforce parity so a change to either that diverges from the other fails CI. Any prediction-math change MUST update this file, docs/cycle-prediction.md, and both reference tests in the same change. Dates are calendar dates (YYYY-MM-DD), timezone-independent. See docs/cycle-prediction.md for the derivation of each case.",
+  "schemaVersion": 1,
+  "vectors": [
+    {
+      "name": "28-day cycle, luteal 14 -> ovulation day 14 (exact)",
+      "input": { "cycleStartDate": "2026-03-10", "cycleLength": 28, "lutealPhase": 14 },
+      "expected": {
+        "calculable": true,
+        "fertilityStart": "2026-03-18",
+        "fertilityEnd": "2026-03-23",
+        "ovulationDate": "2026-03-23",
+        "isExact": true,
+        "nextPeriodStart": "2026-04-07"
+      }
+    },
+    {
+      "name": "30-day cycle, luteal 0 defaults to 14 (exact)",
+      "input": { "cycleStartDate": "2026-06-01", "cycleLength": 30, "lutealPhase": 0 },
+      "expected": {
+        "calculable": true,
+        "fertilityStart": "2026-06-11",
+        "fertilityEnd": "2026-06-16",
+        "ovulationDate": "2026-06-16",
+        "isExact": true,
+        "nextPeriodStart": "2026-07-01"
+      }
+    },
+    {
+      "name": "21-day cycle, luteal 14 (exact)",
+      "input": { "cycleStartDate": "2026-01-01", "cycleLength": 21, "lutealPhase": 14 },
+      "expected": {
+        "calculable": true,
+        "fertilityStart": "2026-01-02",
+        "fertilityEnd": "2026-01-07",
+        "ovulationDate": "2026-01-07",
+        "isExact": true,
+        "nextPeriodStart": "2026-01-22"
+      }
+    },
+    {
+      "name": "15-day cycle, luteal 14 clamped to 10, window clamped to period start (non-exact)",
+      "input": { "cycleStartDate": "2026-02-01", "cycleLength": 15, "lutealPhase": 14 },
+      "expected": {
+        "calculable": true,
+        "fertilityStart": "2026-02-01",
+        "fertilityEnd": "2026-02-05",
+        "ovulationDate": "2026-02-05",
+        "isExact": false,
+        "nextPeriodStart": "2026-02-16"
+      }
+    },
+    {
+      "name": "14-day cycle -> below the 15-day floor, no prediction",
+      "input": { "cycleStartDate": "2026-02-01", "cycleLength": 14, "lutealPhase": 14 },
+      "expected": {
+        "calculable": false,
+        "fertilityStart": null,
+        "fertilityEnd": null,
+        "ovulationDate": null,
+        "isExact": false,
+        "nextPeriodStart": "2026-02-15"
+      }
+    },
+    {
+      "name": "25-day cycle, personalised luteal 11 across the end of February (exact)",
+      "$comment": "Hand-derived by calendar arithmetic, not by running the code. Step 1: 11 >= 10, kept as 11. Step 2: 25 >= 15; reserve 25-5 = 20 >= 11, no clamp, so exact; ovulation day = 25-11 = 14 (>= 5). Ovulation date = 2026-02-20 + 13 days: February 2026 has 28 days, so Feb 20 + 8 = Feb 28, + 5 = 2026-03-05. Step 3: window start = Mar 5 - 5 days = 2026-02-28 (after the period start, no clamp); window end = 2026-03-05. Step 4: next period = 2026-02-20 + 25 days = Feb 28 + 17 = 2026-03-17. Check: Mar 5 -> Mar 17 is 12 calendar days, i.e. the ovulation day plus 11 following luteal days.",
+      "input": { "cycleStartDate": "2026-02-20", "cycleLength": 25, "lutealPhase": 11 },
+      "expected": {
+        "calculable": true,
+        "fertilityStart": "2026-02-28",
+        "fertilityEnd": "2026-03-05",
+        "ovulationDate": "2026-03-05",
+        "isExact": true,
+        "nextPeriodStart": "2026-03-17"
+      }
+    },
+    {
+      "name": "32-day cycle, personalised luteal 16 (exact)",
+      "$comment": "Hand-derived by calendar arithmetic, not by running the code. Step 1: 16 >= 10, kept as 16. Step 2: 32 >= 15; reserve 32-5 = 27 >= 16, no clamp, so exact; ovulation day = 32-16 = 16. Ovulation date = 2026-07-15 + 15 days = 2026-07-30. Step 3: window start = Jul 30 - 5 days = 2026-07-25; window end = 2026-07-30. Step 4: next period = 2026-07-15 + 32 days: July has 31 days, so Jul 15 + 16 = Jul 31, + 16 = 2026-08-16. Check: Jul 30 -> Aug 16 is 17 calendar days, i.e. the ovulation day plus 16 following luteal days.",
+      "input": { "cycleStartDate": "2026-07-15", "cycleLength": 32, "lutealPhase": 16 },
+      "expected": {
+        "calculable": true,
+        "fertilityStart": "2026-07-25",
+        "fertilityEnd": "2026-07-30",
+        "ovulationDate": "2026-07-30",
+        "isExact": true,
+        "nextPeriodStart": "2026-08-16"
+      }
+    }
+  ],
+  "projection": {
+    "$comment": "ADDITIVE section (lands in ovumcy-app via its twin PR). Pins the projection/anchor layer that production layers ON TOP of the base window math in `vectors`. Given a cycle-length history plus `lastPeriodStart`, `today`, and an IANA `timezone`, it locks: (1) the median-first prediction length (predictedCycleLength in cycles.go / cycle-prediction-policy.ts), (2) the projected current-cycle start and 1-based cycle day (ProjectCycleStart), (3) the displayed next-period date, which closes the RUNNING cycle (`lastPeriodStart` + prediction length, never rolled a cycle forward: on cycle day m+1 the period is due now, not a cycle later), and (4) the ovulation date after the single forward roll (ShiftCycleStartToFutureOvulation) that keeps ovulation on/after `today`. All arithmetic is calendar-day based and DST-immune, so the Europe/Berlin 2026-03-29 spring-forward case must project identically to a UTC run. Histories stay within the recent-cycle window (<= 6) so no tail truncation applies. Consumed by ovumcy-web's TestCycleProjection_GoldenVectors; ovumcy-app's existing reference test decodes only `vectors` and ignores this key until its twin consumer lands. See docs/cycle-prediction.md.",
+    "schemaVersion": 1,
+    "vectors": [
+      {
+        "name": "median-vs-mean [28,28,28,28,60]: projects from median 28, not mean 34",
+        "input": { "cycleLengths": [28, 28, 28, 28, 60], "lastPeriodStart": "2026-01-01", "today": "2026-01-19", "timezone": "UTC", "lutealPhase": 14 },
+        "expected": {
+          "predictionLength": 28,
+          "projectedCycleStart": "2026-01-01",
+          "projectedCycleDay": 19,
+          "displayedNextPeriodStart": "2026-01-29",
+          "ovulationDate": "2026-02-11"
+        }
+      },
+      {
+        "name": "DST spring-forward (Europe/Berlin 2026-03-29): boundary rollover stays calendar-correct",
+        "input": { "cycleLengths": [28, 28, 28], "lastPeriodStart": "2026-03-15", "today": "2026-04-12", "timezone": "Europe/Berlin", "lutealPhase": 14 },
+        "expected": {
+          "predictionLength": 28,
+          "projectedCycleStart": "2026-04-12",
+          "projectedCycleDay": 1,
+          "displayedNextPeriodStart": "2026-04-12",
+          "ovulationDate": "2026-04-25"
+        }
+      },
+      {
+        "name": "boundary-day projection: today exactly one cycle out rolls to cycle day 1",
+        "input": { "cycleLengths": [30, 30], "lastPeriodStart": "2026-06-01", "today": "2026-07-01", "timezone": "UTC", "lutealPhase": 14 },
+        "expected": {
+          "predictionLength": 30,
+          "projectedCycleStart": "2026-07-01",
+          "projectedCycleDay": 1,
+          "displayedNextPeriodStart": "2026-07-01",
+          "ovulationDate": "2026-07-16"
+        }
+      }
+    ]
+  }
+}

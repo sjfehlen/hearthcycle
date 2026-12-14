@@ -1,0 +1,79 @@
+{{define "content"}}
+<section class="mx-auto flex min-h-[72vh] max-w-3xl items-center justify-center">
+  {{if .ShowInlineRecoveryCode}}
+  {{template "recovery_code_panel" (dict
+    "Messages" .Messages
+    "RecoveryCode" .RecoveryCode
+    "ContinuePath" .ContinuePath
+    "ContinueTarget" .ContinueTarget
+    "Inline" true)}}
+  {{else}}
+  <div class="card card-hero w-full p-7 sm:p-10" data-auth-panel>
+    <p class="journal-kicker">{{t .Messages "app.name"}}</p>
+
+    <div>
+      <h1 class="journal-title" data-title-key="auth.create_account">{{t .Messages "auth.create_account"}}</h1>
+      {{if and .IsFirstLaunch .RegistrationOpen}}
+      <p class="journal-muted mt-2" data-subtitle-key="auth.register_subtitle">{{t .Messages "auth.register_subtitle"}}</p>
+      {{end}}
+    </div>
+
+    {{if .ErrorKey}}
+    <div class="status-error mt-5" data-auth-server-error data-error-key="{{.ErrorKey}}"{{if not .RegistrationOpen}} data-registration-disabled{{end}}>{{t .Messages .ErrorKey}}</div>
+    {{end}}
+
+    {{if .RegistrationOpen}}
+    <form
+      id="register-form"
+      action="/api/v1/users"
+      method="post"
+      novalidate
+      class="mt-5 space-y-4"
+      data-required-message="{{t .Messages "validation.required"}}"
+      data-email-message="{{t .Messages "validation.email"}}"
+      data-password-mismatch-message="{{t .Messages "auth.error.password_mismatch"}}"
+      data-weak-password-message="{{t .Messages "auth.password_requirements"}}">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+      <label class="field-label" for="register-email">{{t .Messages "auth.email"}}</label>
+      <input id="register-email" type="email" name="email" value="{{.Email}}" required autocomplete="email" class="input-field" />
+
+      {{template "password_toggle_field" (dict
+        "Messages" .Messages
+        "LabelKey" "auth.password"
+        "FieldID" "register-password"
+        "FieldName" "password"
+        "Autocomplete" "new-password"
+        "Required" true)}}
+
+      {{template "password_toggle_field" (dict
+        "Messages" .Messages
+        "LabelKey" "auth.confirm_password"
+        "FieldID" "register-confirm-password"
+        "FieldName" "confirm_password"
+        "Autocomplete" "new-password"
+        "Required" true)}}
+      {{template "password_requirements_checklist" (dict "Messages" .Messages)}}
+
+      <label class="remember-option" for="register-consent" data-register-consent>
+        <input id="register-consent" type="checkbox" name="consent" value="true" required class="remember-checkbox" />
+        <span class="remember-copy">
+          <span class="remember-title">{{t .Messages "auth.consent.label"}}</span>
+          <span class="remember-hint">{{t .Messages "auth.consent.hint"}} <a href="/privacy" class="inline-link" target="_blank" rel="noopener noreferrer">{{t .Messages "auth.consent.link_text"}}</a>.</span>
+        </span>
+      </label>
+
+      <div id="register-client-status" class="save-status text-sm" aria-live="polite"></div>
+
+      <button type="submit" class="btn-primary w-full">{{t .Messages "auth.register"}}</button>
+    </form>
+    {{end}}
+
+    <p class="journal-muted mt-5 text-sm">
+      {{if .RegistrationOpen}}{{t .Messages "auth.have_account"}}{{end}}
+      <a href="/login" class="inline-link" data-auth-switch>{{t .Messages "auth.login"}}</a>
+    </p>
+  </div>
+  {{end}}
+</section>
+{{end}}

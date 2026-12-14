@@ -1,0 +1,380 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"html"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/sjfehlen/hearthcycle/internal/services"
+)
+
+const oidcExternalRequestTimeout = 10 * time.Second
+
+func (handler *Handler) StartOIDCLogin(c fiber.Ctx) error {
+	state, err := newOIDCAuthState(time.Now())
+	if err != nil {
+		// codecov:ignore:start -- defensive: newOIDCAuthState fails only on a crypto/rand error
+		spec := authOIDCUnavailableErrorSpec()
+		handler.logSecurityError(c, "auth.oidc_start", spec)
+		handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+		// codecov:ignore:end
+	}
+	if err := handler.setOIDCStateCookie(c, state); err != nil {
+		spec := authOIDCUnavailableErrorSpec()
+		handler.logSecurityError(c, "auth.oidc_start", spec)
+		handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+	}
+
+	// Drop any in-flight step-up, the mirror of what the three step-up starts
+	// already do to this flow's own state cookie. The callback dispatches on
+	// the step-up cookie's PRESENCE and spends it only for a callback whose
+	// state matches, so a step-up the owner abandoned at the provider takes
+	// every sign-in return for its own and refuses it — for the cookie's whole
+	// ten minutes, on a flash channel /login does not render.
+	handler.clearOIDCStepupCookie(c)
+
+	// The hand-off parked by a cross-site return goes with it. It cannot take
+	// this callback — it is scoped to the continue route — but it carries the
+	// same owner and an unspent code, and a session that lapsed rather than
+	// being signed out never passed through clearSessionEndCookies. Without
+	// this, signing in again is enough to finish a step-up the previous session
+	// abandoned.
+	handler.clearOIDCStepupContinuationCookie(c)
+
+	ctx, cancel := oidcRequestContext(c)
+	defer cancel()
+
+	authURL, err := handler.oidcService.StartAuth(ctx, state.State, state.Nonce, state.CodeVerifier)
+	if err != nil {
+		handler.clearOIDCStateCookie(c)
+		spec := mapAuthOIDCError(err)
+		handler.logSecurityError(c, "auth.oidc_start", spec)
+		handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+	}
+
+	handler.logSecurityEvent(c, "auth.oidc_start", "success")
+	return c.Redirect().Status(fiber.StatusTemporaryRedirect).To(authURL)
+}
+
+func (handler *Handler) CompleteOIDCLogin(c fiber.Ctx) error {
+	// Step-up re-auth (e.g. enabling local password on OIDC-only account)
+	// reuses the same /auth/oidc/callback path as ordinary login but carries
+	// a distinct sealed cookie identifying the purpose and the originating
+	// user. Dispatching off cookie presence avoids registering a second
+	// redirect URI at every provider operators have to manage.
+	//
+	// The bound is evaluated once, by the reader. peekOIDCStepupCookie answers
+	// with the zero state for every value it refuses — and retracts that value
+	// in this response — so asking validAt again here would be a second
+	// refusal site in a handler that cannot know whether anything was
+	// presented, and so cannot retract what it turned down. The zero state is
+	// self-identifying: no payload the reader honours has an empty State.
+	if stepupState := handler.peekOIDCStepupCookie(c); stepupState.State != "" {
+		exchange := handler.oidcCallbackExchangeFromRequest(c)
+		// The cookie is spent only for a callback that answers THIS flow. A
+		// request whose state does not match is not the owner's return trip —
+		// and since the cookie is SameSite=None, any site can cause one — so
+		// consuming it there would let a stranger cancel a step-up in
+		// progress. It stays put, bounded by its own ten-minute expiry.
+		if !stepupState.matchesState(exchange.State) {
+			return handler.refuseOIDCStepupCallback(c, stepupActionForPurpose(stepupState), authOIDCAuthenticationFailedErrorSpec())
+		}
+		handler.clearOIDCStepupCookie(c)
+
+		// A provider on another site posts the callback cross-site, where
+		// SameSite=Lax withholds the session cookie — and every completion
+		// below resolves the owner from that session. Hand the validated
+		// exchange to a same-origin GET, which Lax does deliver to.
+		if callbackArrivedCrossSite(c) {
+			return handler.bounceStepupToSameSiteContinue(c, stepupState, exchange)
+		}
+		return handler.dispatchStepupCompletion(c, stepupState, exchange)
+	}
+
+	oidcState := handler.peekOIDCStateCookie(c)
+	callbackState := handler.oidcCallbackValue(c, "state")
+	code := handler.oidcCallbackValue(c, "code")
+	// The same single evaluation as the step-up above: peekOIDCStateCookie has
+	// applied the bound and retracted what it refused, so this handler asks
+	// only whether a payload came back. The emptiness check stays ahead of the
+	// match — a zero state would otherwise compare equal to a callback that
+	// carries no state at all.
+	if oidcState.State == "" || !oidcState.matchesState(callbackState) {
+		// Same rule as the step-up above: a sign-in the owner is in the middle
+		// of is not cancelled by someone else's request to this path.
+		spec := authOIDCAuthenticationFailedErrorSpec()
+		handler.logSecurityError(c, "auth.oidc_callback", spec)
+		handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+	}
+	handler.clearOIDCStateCookie(c)
+	if handler.oidcCallbackValue(c, "error") != "" {
+		spec := authOIDCUnavailableErrorSpec()
+		handler.logSecurityError(c, "auth.oidc_callback", spec)
+		handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+	}
+
+	ctx, cancel := oidcRequestContext(c)
+	defer cancel()
+
+	result, err := handler.oidcService.Authenticate(ctx, code, oidcState.CodeVerifier, oidcState.Nonce, time.Now())
+	if errors.Is(err, services.ErrOIDCLinkRequiresConfirmation) {
+		// The service resolved a fresh (issuer, subject) to a pre-existing local
+		// user by email but the pair has never been linked. Auto-linking here
+		// would let a malicious or sloppy upstream IdP take over the account by
+		// asserting a verified email it does not control, so this fails closed —
+		// no pending-link cookie is minted, for any account, in any
+		// configuration (#701) — and the only two ways to complete the link are
+		// the authenticated Settings step-up
+		// (StartOIDCIdentityLinkStepup/completeOIDCIdentityLinkStepup) and the
+		// operator command `ovumcy link-oidc-identity`.
+		spec := authOIDCLinkConfirmUnavailableErrorSpec()
+		handler.logSecurityError(c, "auth.oidc_callback", spec)
+		handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+	}
+	if err != nil {
+		spec := mapAuthOIDCError(err)
+		handler.logSecurityError(c, "auth.oidc_callback", spec)
+		handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+	}
+
+	if result.RequiresPasswordReset {
+		// Reached either because an operator flagged the account
+		// (MustChangePassword) or because OIDCLoginService.Authenticate
+		// derived that TOTP is enrolled but unverifiable — the state a
+		// SECRET_KEY rotation leaves behind, where no code the authenticator
+		// produces can ever satisfy a 2FA challenge. Both reasons route
+		// through the identical forced-reset escape hatch rather than either
+		// trapping the owner behind an unsatisfiable challenge or bypassing
+		// the factor. This branch is reached without ever checking a local
+		// password — the OIDC exchange above is the sole authentication
+		// factor — so the minted token must carry the forced-from-OIDC
+		// purpose, the one the redeem gate lets bypass the instance-wide
+		// local-sign-in toggle.
+		token, issueErr := handler.passwordResetSvc.IssueResetTokenForUser(handler.secretKey, &result.User, services.PasswordResetTokenPurposeForcedOIDC, 30*time.Minute, time.Now())
+		if issueErr != nil {
+			// codecov:ignore:start -- defensive: reset-token issuance fails only on an HMAC signing error
+			spec := authResetTokenCreateErrorSpec()
+			handler.logSecurityError(c, "auth.oidc_callback", spec)
+			handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+			return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+			// codecov:ignore:end
+		}
+		if err := handler.setResetPasswordCookie(c, token); err != nil {
+			// codecov:ignore:start -- defensive: the reset cookie setter fails only on an AEAD seal error
+			spec := authResetTokenCreateErrorSpec()
+			handler.logSecurityError(c, "auth.oidc_callback", spec)
+			handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+			return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+			// codecov:ignore:end
+		}
+		handler.logSecurityEvent(c, "auth.oidc_callback", "reset_required")
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/reset-password")
+	}
+
+	// Session issuance parity with the local login path
+	// (handlers_auth_session_login.go): a linked identity re-authenticating
+	// here must clear the same second factor an ordinary sign-in would, gated
+	// on the same OIDCLoginService.Authenticate-computed signal the local
+	// path uses (RequiresTOTP, not the raw TOTPEnabled flag), and checked
+	// after MustChangePassword for the same reason the local path orders it
+	// there — a forced reset outranks TOTP.
+	if result.RequiresTOTP {
+		// No session id exists yet to key result.Logout by — setAuthCookie
+		// below is exactly what this branch is deferring — so a non-nil
+		// Logout is staged under a freshly minted opaque id instead, and only
+		// that id (never end_session_endpoint or id_token_hint) travels in
+		// the sealed pending-TOTP cookie. VerifyTOTPLogin relocates the row
+		// onto the real session id once the challenge succeeds
+		// (handlers_auth_2fa.go); an OIDC login with no logout state to carry
+		// leaves the id empty, same as a local login.
+		var oidcLogoutStateID string
+		if result.Logout != nil {
+			pendingID, genErr := services.GenerateAuthSessionID()
+			if genErr != nil {
+				// codecov:ignore:start -- defensive: crypto/rand failure
+				spec := authSessionCreateErrorSpec()
+				handler.logSecurityError(c, "auth.oidc_callback", spec)
+				handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+				return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+				// codecov:ignore:end
+			}
+			if err := handler.oidcLogoutStateSvc.Save(c.Context(), pendingID, *result.Logout, time.Now()); err != nil {
+				// codecov:ignore:start -- defensive: fails only on a storage error
+				spec := authSessionCreateErrorSpec()
+				handler.logSecurityError(c, "auth.oidc_callback", spec)
+				handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+				return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+				// codecov:ignore:end
+			}
+			oidcLogoutStateID = pendingID
+		}
+		if err := handler.setTOTPPendingCookie(c, result.User.ID, result.User.AuthSessionVersion, false, oidcLogoutStateID); err != nil {
+			// codecov:ignore:start -- defensive: the sealed cookie writer fails only on an AEAD seal error
+			spec := authSessionCreateErrorSpec()
+			handler.logSecurityError(c, "auth.oidc_callback", spec)
+			handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+			return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+			// codecov:ignore:end
+		}
+		handler.logSecurityEvent(c, "auth.oidc_callback", "totp_required")
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/auth/2fa")
+	}
+
+	sessionID, err := handler.setAuthCookie(c, &result.User, false)
+	if err != nil {
+		spec := authSessionCreateErrorSpec()
+		if errors.Is(err, services.ErrAuthUnsupportedRole) {
+			spec = authOIDCAccountUnavailableErrorSpec()
+		}
+		handler.logSecurityError(c, "auth.oidc_callback", spec)
+		handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+	}
+	handler.clearOIDCLogoutBridgeCookie(c)
+	if result.Logout != nil {
+		if err := handler.oidcLogoutStateSvc.Save(c.Context(), sessionID, *result.Logout, time.Now()); err != nil { // codecov:ignore -- OIDC logout-state save error; covered by the e2e OIDC lanes
+			spec := authSessionCreateErrorSpec()
+			handler.logSecurityError(c, "auth.oidc_callback", spec)
+			// The session issued a few lines up is torn down again, and
+			// setAuthCookie has already written `ovumcy_lang` from the account it
+			// was issued for. Retracting only the sealed cookies would leave that
+			// trace on the browser for a sign-in that did not happen — so this
+			// teardown clears exactly what the deliberate ends clear.
+			handler.clearSessionEndCookies(c)
+			handler.setCSRFExemptFlashCookie(c, FlashPayload{AuthError: spec.Key})
+			return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+		}
+	} else {
+		_ = handler.oidcLogoutStateSvc.Delete(c.Context(), sessionID, result.User.ID)
+		handler.clearOIDCLogoutBridgeCookie(c)
+	}
+
+	handler.logSecurityEvent(
+		c,
+		"auth.oidc_callback",
+		"success",
+		securityEventField("newly_linked", boolString(result.NewlyLinked)),
+	)
+	return c.Redirect().Status(fiber.StatusSeeOther).To(services.PostLoginRedirectPath(&result.User))
+}
+
+// moveOIDCLogoutState relocates one owner's provider-logout material from
+// oldSessionID (an opaque id minted only to key the row before a real session
+// existed — see the RequiresTOTP branch in CompleteOIDCLogin above) onto
+// newSessionID, the session id the TOTP challenge just minted
+// (handlers_auth_2fa.go). Its only production caller reaches this having
+// Saved oldSessionID's row itself a few minutes earlier in the same
+// pending-TOTP window, so the not-found, invalid-state and storage-error
+// arms below are not expected to fire in practice — but the function takes
+// plain arguments and a *Handler wired to a stub store drives each of them
+// directly (handlers_auth_oidc_move_logout_state_test.go), so none of it is
+// suppressed here.
+func (handler *Handler) moveOIDCLogoutState(ctx context.Context, oldSessionID string, newSessionID string, userID uint, now time.Time) error {
+	if handler == nil || handler.oidcLogoutStateSvc == nil {
+		return nil
+	}
+	oldSessionID = strings.TrimSpace(oldSessionID)
+	newSessionID = strings.TrimSpace(newSessionID)
+	if oldSessionID == "" || newSessionID == "" || oldSessionID == newSessionID {
+		return nil
+	}
+
+	logoutState, found, err := handler.oidcLogoutStateSvc.Load(ctx, oldSessionID, userID, now)
+	if err != nil || !found {
+		return err
+	}
+	if !validOIDCLogoutState(logoutState, handler.oidcIssuerURL()) {
+		return handler.oidcLogoutStateSvc.Delete(ctx, oldSessionID, userID)
+	}
+	if err := handler.oidcLogoutStateSvc.Save(ctx, newSessionID, logoutState, now); err != nil {
+		return err
+	}
+	return handler.oidcLogoutStateSvc.Delete(ctx, oldSessionID, userID)
+}
+
+func oidcRequestContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
+	base := c.Context()
+	if base == nil {
+		base = context.Background()
+	}
+	return context.WithTimeout(base, oidcExternalRequestTimeout)
+}
+
+func boolString(value bool) string {
+	if value {
+		return "true"
+	}
+	return "false"
+}
+
+// oidcSameOriginRedirectInterstitial returns a minimal same-origin HTML
+// document that bounces the browser to target via a meta-refresh. A browser
+// form submission cannot 3xx-redirect straight to the cross-origin IdP: the
+// page CSP pins form-action to 'self', and Chromium enforces that across the
+// whole redirect chain of a form navigation, so a cross-origin hop aborts as
+// net::ERR_ABORTED. Returning a same-origin 200 whose meta-refresh performs the
+// hop keeps the cross-origin navigation out of the form submission — where
+// form-action does not apply — the same technique the provider-logout bridge
+// uses. target is server-built and never user input, but its origin is not all
+// local configuration: the authorize URL comes from the provider's discovery
+// document and the end-session URL from the stored logout state, so it is
+// HTML-escaped for the attribute context rather than trusted.
+func oidcSameOriginRedirectInterstitial(target string) string {
+	return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=` +
+		html.EscapeString(target) + `"></head><body></body></html>`
+}
+
+// respondOIDCSameOriginHandoff answers with that interstitial, and is the only
+// way the OIDC handlers emit it. The INBOUND direction needs it for a second
+// reason the comment above does not cover: the recovery-code reveal the
+// enrollment callback ends on claims the account's one-time reveal mark, only a
+// same-origin initiator may spend it, and Sec-Fetch-Site is computed over the
+// whole redirect chain — which a provider callback starts off-origin, so a 303
+// from there is refused. Naming the answer is also what lets the step-up
+// terminal guard tell it from a bare c.SendString, which is not a way back to a
+// page (allowedStepupCompletionTerminals).
+func respondOIDCSameOriginHandoff(c fiber.Ctx, target string) error {
+	return sendHTMLFragment(c, oidcSameOriginRedirectInterstitial(target))
+}
+
+func (handler *Handler) ShowOIDCLogoutBridge(c fiber.Ctx) error {
+	if !handler.readOIDCLogoutBridgeCookie(c, time.Now()).validAt(time.Now()) {
+		handler.clearOIDCLogoutBridgeCookie(c)
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+	}
+
+	return sendHTMLFragment(c, `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=`+oidcLogoutBridgeRedirectPath+`"></head><body></body></html>`)
+}
+
+func (handler *Handler) RedirectOIDCLogout(c fiber.Ctx) error {
+	bridgePayload := handler.readOIDCLogoutBridgeCookie(c, time.Now())
+	handler.clearOIDCLogoutBridgeCookie(c)
+	if !bridgePayload.validAt(time.Now()) {
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+	}
+
+	// This route carries no session — it runs after the auth cookie is gone —
+	// so the owner it acts for comes from the sealed bridge cookie, which names
+	// it alongside the session id. The pair is what resolves the row: a payload
+	// carrying one owner cannot reach another owner's end-session material, and
+	// one naming no owner never got past validAt above.
+	logoutState, found, err := handler.oidcLogoutStateSvc.Consume(c.Context(), bridgePayload.SessionID, bridgePayload.UserID, time.Now())
+	if err != nil || !found {
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+	}
+	providerLogoutURL := handler.providerLogoutRedirectURLFromState(logoutState)
+	if providerLogoutURL == "" {
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
+	}
+	return c.Redirect().Status(fiber.StatusSeeOther).To(providerLogoutURL)
+}

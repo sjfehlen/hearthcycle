@@ -1,0 +1,252 @@
+(function () {
+  "use strict";
+
+  var PASSWORD_HIDE_ICON = '<svg viewBox="0 0 24 24" class="password-toggle-svg" focusable="false" aria-hidden="true"><path d="M3 3.8 21 20.2" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path><path d="M9.9 9.9A3 3 0 0 0 12 15a3 3 0 0 0 2.1-.9" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path><path d="M5.5 7.7C4.3 8.7 3.3 10 2.6 12c2.1 3.6 5.6 5.8 9.4 5.8 1.7 0 3.4-.5 4.9-1.4" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path><path d="M10.1 6.4c.6-.2 1.2-.2 1.9-.2 3.8 0 7.3 2.2 9.4 5.8-.5.9-1.2 1.8-2 2.6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg>';
+  var PASSWORD_SHOW_ICON = '<svg viewBox="0 0 24 24" class="password-toggle-svg" focusable="false" aria-hidden="true"><path d="M2.6 12c2.1-3.6 5.6-5.8 9.4-5.8s7.3 2.2 9.4 5.8c-2.1 3.6-5.6 5.8-9.4 5.8S4.7 15.6 2.6 12Z" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path><circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"></circle></svg>';
+  var TOAST_VISIBLE_MS = 5200;
+  var TOAST_EXIT_MS = 220;
+  var STATUS_CLEAR_MS = 2000;
+  var DOWNLOAD_REVOKE_MS = 500;
+  var THEME_STORAGE_KEY = "ovumcy_theme";
+  var THEME_LIGHT = "light";
+  var THEME_DARK = "dark";
+  var THEME_SYSTEM = "system";
+  var THEME_COLOR_LIGHT = "#fff9f0";
+  var THEME_COLOR_DARK = "#18141f";
+  var TIMEZONE_COOKIE_NAME = "ovumcy_tz";
+  var TIMEZONE_HEADER_NAME = "X-Ovumcy-Timezone";
+  var DAY_FORM_ACCOUNT_HEADER_NAME = "X-Ovumcy-Day-Form-Account";
+  var TIMEZONE_COOKIE_MAX_AGE_SECONDS = 31536000;
+
+  function getEventTarget(event) {
+    var target = event && event.target ? event.target : null;
+    if (!target) {
+      return null;
+    }
+    if (target.nodeType && target.nodeType !== 1) {
+      return target.parentElement || null;
+    }
+    if (!target.closest && target.parentElement) {
+      return target.parentElement;
+    }
+    return target;
+  }
+
+  function closestFromEvent(event, selector) {
+    var target = getEventTarget(event);
+    if (!target || !target.closest) {
+      return null;
+    }
+    return target.closest(selector);
+  }
+
+  function isPrimaryClick(event) {
+    return !!event && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+  }
+
+  function onDocumentReady(callback) {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", callback);
+      return;
+    }
+    callback();
+  }
+
+  // A rendered theme is always light or dark: `data-theme` never carries
+  // "system", so every stylesheet rule keeps matching on the two values it
+  // already knows.
+  function normalizeTheme(value) {
+    var theme = String(value || "").trim().toLowerCase();
+    if (theme === THEME_DARK || theme === THEME_LIGHT) {
+      return theme;
+    }
+    return "";
+  }
+
+  // A stored preference is light, dark, or "system" — the third one is a
+  // standing instruction to follow `prefers-color-scheme`, resolved at apply
+  // time rather than frozen into storage.
+  function normalizeThemePreference(value) {
+    if (String(value || "").trim().toLowerCase() === THEME_SYSTEM) {
+      return THEME_SYSTEM;
+    }
+    return normalizeTheme(value);
+  }
+
+  function supportsMatchMedia() {
+    return typeof window.matchMedia === "function";
+  }
+
+  function systemPreferredTheme() {
+    if (!supportsMatchMedia()) {
+      return THEME_LIGHT;
+    }
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? THEME_DARK : THEME_LIGHT;
+  }
+
+  function resolveTheme(theme) {
+    return normalizeTheme(theme) || systemPreferredTheme();
+  }
+
+  function readStoredTheme() {
+    try {
+      return normalizeThemePreference(window.localStorage.getItem(THEME_STORAGE_KEY));
+    } catch {
+      return "";
+    }
+  }
+
+  function writeStoredTheme(theme) {
+    var normalized = normalizeThemePreference(theme);
+    if (!normalized) {
+      return;
+    }
+
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, normalized);
+    } catch {
+      // Ignore storage quota and privacy mode errors.
+    }
+  }
+
+  function updateThemeColorMeta(theme) {
+    var meta = document.getElementById("theme-color-meta");
+    if (!meta) {
+      return;
+    }
+
+    meta.setAttribute("content", theme === THEME_DARK ? THEME_COLOR_DARK : THEME_COLOR_LIGHT);
+  }
+
+  function applyTheme(theme) {
+    var resolved = resolveTheme(theme);
+    document.documentElement.setAttribute("data-theme", resolved);
+    updateThemeColorMeta(resolved);
+    window.__ovumcyTheme = resolved;
+    return resolved;
+  }
+
+  function currentTheme() {
+    var htmlTheme = normalizeTheme(document.documentElement.getAttribute("data-theme"));
+    if (htmlTheme) {
+      return htmlTheme;
+    }
+
+    var known = normalizeTheme(window.__ovumcyTheme);
+    if (known) {
+      return known;
+    }
+
+    return applyTheme(readStoredTheme());
+  }
+
+  function currentThemePreference() {
+    return readStoredTheme() || currentTheme();
+  }
+
+  // "System" has to keep following the system after load: an owner who reads in
+  // bed sees the OS flip to dark at sunset, not at the next navigation.
+  function bindSystemThemeChanges() {
+    if (!supportsMatchMedia()) {
+      return;
+    }
+
+    var query = window.matchMedia("(prefers-color-scheme: dark)");
+    var onSystemThemeChange = function () {
+      // An explicit light/dark preference outranks the system; the follow-live
+      // branch covers "system" and the never-chosen state, which resolves the
+      // same way.
+      if (normalizeTheme(readStoredTheme())) {
+        return;
+      }
+      applyTheme(THEME_SYSTEM);
+    };
+
+    if (typeof query.addEventListener === "function") {
+      query.addEventListener("change", onSystemThemeChange);
+      return;
+    }
+    if (typeof query.addListener === "function") {
+      query.addListener(onSystemThemeChange);
+    }
+  }
+
+  function initThemePreference() {
+    applyTheme(readStoredTheme());
+    bindSystemThemeChanges();
+  }
+
+  function isSafeClientTimezone(value) {
+    if (!value || value.length > 128) {
+      return false;
+    }
+    return /^[A-Za-z0-9_+/-]+$/.test(value);
+  }
+
+  // The timezone is an owner-scoped rendering preference, so nothing about it
+  // is written or sent while nobody is signed in. base.html emits
+  // data-persisted-timezone only for a rendered session, and it is the only
+  // template that owns <body>, so its presence is the signed-in signal. Without
+  // this gate the server's retraction of ovumcy_tz at sign-out would be undone
+  // by the very next page load: the bootstrap re-wrote the cookie on every
+  // render, and every htmx request carried the header the middleware re-issues
+  // it from.
+  function signedInPage() {
+    return !!(document.body && document.body.hasAttribute("data-persisted-timezone"));
+  }
+
+  function detectClientTimezone() {
+    try {
+      var formatter = Intl && Intl.DateTimeFormat ? Intl.DateTimeFormat() : null;
+      var options = formatter && formatter.resolvedOptions ? formatter.resolvedOptions() : null;
+      var timezone = options && options.timeZone ? String(options.timeZone).trim() : "";
+      if (!isSafeClientTimezone(timezone)) {
+        return "";
+      }
+      return timezone;
+    } catch {
+      return "";
+    }
+  }
+
+  function writeClientCookie(name, value, maxAgeSeconds) {
+    if (!name || !value) {
+      return;
+    }
+    var cookie = name + "=" + value +
+      "; Path=/" +
+      "; SameSite=Lax" +
+      "; Max-Age=" + String(maxAgeSeconds || 0);
+    if (window.location && window.location.protocol === "https:") {
+      cookie += "; Secure";
+    }
+    document.cookie = cookie;
+  }
+
+  function initClientTimezone() {
+    if (!signedInPage()) {
+      return;
+    }
+    var timezone = detectClientTimezone();
+    if (!timezone) {
+      return;
+    }
+    window.__ovumcyTimezone = timezone;
+    writeClientCookie(TIMEZONE_COOKIE_NAME, timezone, TIMEZONE_COOKIE_MAX_AGE_SECONDS);
+  }
+
+  function currentClientTimezone() {
+    if (!signedInPage()) {
+      return "";
+    }
+    var known = String(window.__ovumcyTimezone || "").trim();
+    if (known && isSafeClientTimezone(known)) {
+      return known;
+    }
+
+    var detected = detectClientTimezone();
+    if (detected) {
+      window.__ovumcyTimezone = detected;
+    }
+    return detected;
+  }

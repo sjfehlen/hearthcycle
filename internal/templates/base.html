@@ -1,0 +1,197 @@
+{{define "base"}}
+<!doctype html>
+<html lang="{{.Lang}}" data-supported-languages='{{toJSON .SupportedLanguageCodes}}' class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {{if .MetaDescription}}<meta name="description" content="{{.MetaDescription}}">{{end}}
+  <meta name="csrf-token" content="{{.CSRFToken}}">
+  <title>{{.Title}}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/pwa/apple-touch-icon.png">
+  <meta id="theme-color-meta" name="theme-color" content="#fff9f0">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="HearthCycle">
+  <script src="/static/js/theme-bootstrap.js?v={{.AssetVersion}}"></script>
+  {{/* The timezone bootstrap runs only for a rendered session. It writes the
+       ovumcy_tz cookie synchronously on every page it loads on, so serving it
+       to an anonymous page would put the cookie straight back after a sign-out
+       retracted it — the login page this very redirect lands on. There is also
+       nothing for it to do there: no anonymous surface renders a date. */}}
+  {{if .CurrentUser}}<script src="/static/js/timezone-bootstrap.js?v={{.AssetVersion}}"></script>{{end}}
+  <link rel="stylesheet" href="/static/css/tailwind.css?v={{.AssetVersion}}">
+  <script defer src="/static/js/htmx.min.js?v={{.AssetVersion}}"></script>
+  <script defer src="/static/js/chart-lite.js?v={{.AssetVersion}}"></script>
+  <script defer src="/static/js/app.js?v={{.AssetVersion}}"></script>
+</head>
+<body
+  data-confirm-cancel="{{t .Messages "confirm.no"}}"
+  data-confirm-delete="{{t .Messages "confirm.yes"}}"
+  data-toast-close="{{t .Messages "common.close"}}"
+  data-request-failed="{{t .Messages "common.error.request_failed"}}"
+  data-csrf-refused="{{t .Messages "common.error.csrf_refused"}}"
+  data-period-tip-message="{{t .Messages "dashboard.period_tip_once"}}"
+  data-period-tip-pending="{{if and .CurrentUser (not .CurrentUser.ShownPeriodTip)}}true{{else}}false{{end}}"
+  {{if .CurrentUser}}data-persisted-timezone="{{.CurrentUser.Timezone}}" data-account-binding="{{.DayFormAccount}}"{{end}}>
+  {{template "icon_sprite" .}}
+  <a href="#main-content" class="skip-link">{{t .Messages "a11y.skip_to_content"}}</a>
+  <div class="app-shell">
+    <header class="paper-header">
+      <div class="container-main flex items-center justify-between py-4">
+        <a href="{{if .CurrentUser}}{{if .HideNavigation}}/onboarding{{else}}/dashboard{{end}}{{else}}/login{{end}}" class="brand-mark" aria-label="{{t .Messages "app.name"}}">
+          <span class="brand-lockup">
+            <img src="/static/brand/hearthcycle-icon.svg" width="28" height="28" alt="" class="brand-symbol" aria-hidden="true">
+            <span class="brand-wordmark">{{t .Messages "app.name"}}</span>
+          </span>
+        </a>
+
+        <div class="flex min-w-0 items-center gap-3">
+          {{if and (or (not .CurrentUser) .HideNavigation) (not .HideLanguageSwitch)}}
+          <form action="/lang" method="post" class="lang-switch" aria-label="{{t .Messages "lang.switch"}}" data-language-switch-form>
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="next" value="{{.CurrentPath}}">
+            {{/* Rendered only for a signed-in account (the onboarding pages): the
+                 server stores the choice on an account only when this names the
+                 account now signed in. A signed-out page carries none and switches
+                 the cookie alone. */}}
+            {{if .CurrentUser}}<input type="hidden" name="day_form_account" value="{{.DayFormAccount}}">{{end}}
+            {{range .LanguageOptions}}
+            <button
+              type="submit"
+              name="lang"
+              value="{{.Code}}"
+              class="lang-link{{if .Active}} lang-link-active{{end}}"
+              data-language-switch-option="{{.Code}}"
+              aria-pressed="{{if .Active}}true{{else}}false{{end}}">
+              {{.Label}}
+            </button>
+            {{end}}
+          </form>
+          {{end}}
+
+          {{if and .CurrentUser (not .HideNavigation)}}
+          <button
+            type="button"
+            class="menu-toggle sm:hidden"
+            data-mobile-menu-toggle
+            aria-expanded="false"
+            aria-controls="mobile-menu">{{t .Messages "nav.menu"}}</button>
+          {{end}}
+        </div>
+      </div>
+
+      {{if and .CurrentUser (not .HideNavigation)}}
+      <!-- One condition per section, bound to a variable, so the active fill and the
+           aria-current="page" that makes it readable to assistive technology can never
+           drift apart: a class alone marks the current section for sighted eyes only. -->
+      {{- $todayActive := or (isActiveRoute .CurrentPath "/dashboard") (isActiveRoute .CurrentPath "/")}}
+      {{- $calendarActive := isActiveRoute .CurrentPath "/calendar"}}
+      {{- $insightsActive := isActiveRoute .CurrentPath "/stats"}}
+      {{- $pregnancyActive := isActiveRoute .CurrentPath "/pregnancy"}}
+      {{- $settingsActive := isActiveRoute .CurrentPath "/settings"}}
+      <div class="container-main pb-4">
+        <nav class="hidden items-center gap-2 sm:flex" aria-label="{{t .Messages "a11y.nav.primary"}}">
+          <a href="/dashboard" class="nav-link {{if $todayActive}}nav-link-active{{end}}" data-nav-link="today" data-nav-link-key="nav.today" {{if $todayActive}}aria-current="page"{{end}}>{{t .Messages "nav.today"}}</a>
+          <a href="/calendar" class="nav-link {{if $calendarActive}}nav-link-active{{end}}" data-nav-link="calendar" data-nav-link-key="nav.calendar" {{if $calendarActive}}aria-current="page"{{end}}>{{t .Messages "nav.calendar"}}</a>
+          <a href="/stats" class="nav-link {{if $insightsActive}}nav-link-active{{end}}" data-nav-link="insights" data-nav-link-key="nav.insights" {{if $insightsActive}}aria-current="page"{{end}}>{{t .Messages "nav.insights"}}</a>
+          {{if .PregnancyTab}}<a href="/pregnancy" class="nav-link {{if $pregnancyActive}}nav-link-active{{end}}" data-nav-link="pregnancy" data-nav-link-key="nav.pregnancy" {{if $pregnancyActive}}aria-current="page"{{end}}>{{t .Messages "nav.pregnancy"}}</a>{{end}}
+
+          <!-- Settings is reached through the account chip alone: a gear beside it led to the same page.
+               Being the only desktop route to settings, the chip also carries the section's active
+               state, computed with the same isActiveRoute call the three section links use. -->
+          <div class="nav-account-actions" data-nav-account-actions>
+            {{template "nav_user_identity_chip" (dict "CurrentUser" .CurrentUser "Messages" .Messages "ElementID" "nav-user-chip-desktop" "Block" false "SwapOOB" false "Active" $settingsActive)}}
+            <form action="/logout" method="post" class="nav-logout-form" data-confirm="{{t .Messages "auth.confirm_logout"}}" data-confirm-accept="{{t .Messages "nav.logout"}}">
+              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+              <button type="submit" class="nav-link nav-link-logout">{{t .Messages "nav.logout"}}</button>
+            </form>
+          </div>
+        </nav>
+
+        <!-- Account menu only: the four section destinations are the bottom tab bar's job on mobile,
+             and so is their active state — this chip stays unmarked so a phone shows one. -->
+        <nav id="mobile-menu" data-mobile-menu="account" hidden class="mt-2 space-y-2 sm:hidden" aria-label="{{t .Messages "a11y.nav.mobile_menu"}}">
+          {{template "nav_user_identity_chip" (dict "CurrentUser" .CurrentUser "Messages" .Messages "ElementID" "nav-user-chip-mobile" "Block" true "SwapOOB" false "Active" false)}}
+          <form action="/logout" method="post" data-confirm="{{t .Messages "auth.confirm_logout"}}" data-confirm-accept="{{t .Messages "nav.logout"}}">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <button type="submit" class="nav-link nav-link-logout w-full text-left">{{t .Messages "nav.logout"}}</button>
+          </form>
+        </nav>
+      </div>
+      {{end}}
+    </header>
+
+    <!-- One compact row, shown only while a native install prompt is pending: the
+         multi-line pitch moved to the settings interface section, which keeps the
+         offer reachable after this row is dismissed. -->
+    <section
+      data-pwa-install-offer
+      hidden
+      class="container-main mobile-install-offer sm:hidden"
+      aria-live="polite">
+      <div class="mobile-install-row">
+        <button
+          type="button"
+          class="btn-primary mobile-install-cta"
+          data-pwa-install-action="install"
+          data-pwa-install-title
+          data-pwa-install-title-key="pwa.install.title">{{t .Messages "pwa.install.title"}}</button>
+        <button
+          type="button"
+          class="mobile-install-dismiss"
+          data-pwa-install-action="dismiss"
+          aria-label="{{t .Messages "pwa.install.action.later"}}"><span aria-hidden="true">×</span></button>
+      </div>
+    </section>
+
+    <main id="main-content" tabindex="-1" class="container-main flex-1 py-8 sm:py-10{{if and .CurrentUser (not .HideNavigation)}} main-with-mobile-nav{{end}}">
+      {{template "content" .}}
+    </main>
+
+    {{if and .CurrentUser (not .HideNavigation)}}
+    {{- $todayActive := or (isActiveRoute .CurrentPath "/dashboard") (isActiveRoute .CurrentPath "/")}}
+    {{- $calendarActive := isActiveRoute .CurrentPath "/calendar"}}
+    {{- $insightsActive := isActiveRoute .CurrentPath "/stats"}}
+      {{- $pregnancyActive := isActiveRoute .CurrentPath "/pregnancy"}}
+    {{- $settingsActive := isActiveRoute .CurrentPath "/settings"}}
+    <nav class="mobile-tabbar sm:hidden" aria-label="{{t .Messages "a11y.nav.tabbar"}}">
+      <a href="/dashboard" class="mobile-tabbar-link {{if $todayActive}}mobile-tabbar-link-active{{end}}" data-nav-link="today" data-nav-link-key="nav.today" {{if $todayActive}}aria-current="page"{{end}}>{{t .Messages "nav.today"}}</a>
+      <a href="/calendar" class="mobile-tabbar-link {{if $calendarActive}}mobile-tabbar-link-active{{end}}" data-nav-link="calendar" data-nav-link-key="nav.calendar" {{if $calendarActive}}aria-current="page"{{end}}>{{t .Messages "nav.calendar"}}</a>
+      <a href="/stats" class="mobile-tabbar-link {{if $insightsActive}}mobile-tabbar-link-active{{end}}" data-nav-link="insights" data-nav-link-key="nav.insights" {{if $insightsActive}}aria-current="page"{{end}}>{{t .Messages "nav.insights"}}</a>
+      {{if .PregnancyTab}}<a href="/pregnancy" class="mobile-tabbar-link {{if $pregnancyActive}}mobile-tabbar-link-active{{end}}" data-nav-link="pregnancy" data-nav-link-key="nav.pregnancy" {{if $pregnancyActive}}aria-current="page"{{end}}>{{t .Messages "nav.pregnancy"}}</a>{{end}}
+      <a href="/settings" class="mobile-tabbar-link mobile-tabbar-icon {{if $settingsActive}}mobile-tabbar-link-active{{end}}" data-nav-link="settings" data-nav-link-key="nav.settings" aria-label="{{t .Messages "nav.settings"}}" title="{{t .Messages "nav.settings"}}" {{if $settingsActive}}aria-current="page"{{end}}><span class="mobile-tabbar-icon-glyph" aria-hidden="true">{{template "icon" "settings"}}</span></a>
+    </nav>
+    {{end}}
+
+    {{if not (isActiveRoute .CurrentPath "/privacy")}}
+    <footer class="container-main pb-8 pt-2{{if and .CurrentUser (not .HideNavigation)}} footer-with-mobile-nav{{end}}">
+      <nav class="flex items-center justify-center" aria-label="{{t .Messages "a11y.nav.footer"}}">
+        <a href="/privacy?back={{urlquery .CurrentPath}}" class="nav-link text-sm">{{t .Messages "nav.privacy"}}</a>
+      </nav>
+    </footer>
+    {{end}}
+  </div>
+
+  <div
+    id="confirm-modal"
+    class="confirm-modal-backdrop hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-hidden="true"
+    aria-labelledby="confirm-modal-message">
+    <div class="confirm-modal-center">
+      <section class="card card-modal">
+        <p id="confirm-modal-message" class="confirm-modal-message"></p>
+        <div class="confirm-modal-actions">
+          <button id="confirm-modal-cancel" type="button" class="btn-secondary"></button>
+          <button id="confirm-modal-accept" type="button" class="btn-danger"></button>
+        </div>
+      </section>
+    </div>
+  </div>
+</body>
+</html>
+{{end}}

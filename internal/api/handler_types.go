@@ -1,0 +1,130 @@
+package api
+
+import (
+	"html/template"
+	"sync"
+	"time"
+
+	"github.com/sjfehlen/hearthcycle/internal/apideps"
+	"github.com/sjfehlen/hearthcycle/internal/i18n"
+	"github.com/sjfehlen/hearthcycle/internal/security"
+	"github.com/sjfehlen/hearthcycle/internal/services"
+)
+
+// The handler's dependency-port interfaces live in internal/apideps (see the
+// package doc); these aliases keep the api.* names in handler/test code.
+type (
+	RegistrationWorkflowService = apideps.RegistrationWorkflowService
+	LoginWorkflowService        = apideps.LoginWorkflowService
+	RegisterPickupTokenStore    = apideps.RegisterPickupTokenStore
+	OIDCWorkflowService         = apideps.OIDCWorkflowService
+)
+
+type Handler struct {
+	secretKey            []byte
+	cookieCodecOnce      sync.Once
+	cookieCodecCached    *secureCookieCodec
+	cookieCodecErr       error
+	dayFormBinderOnce    sync.Once
+	dayFormBinderCached  *security.DayFormAccountBinder
+	location             *time.Location
+	cookieSecure         bool
+	i18n                 *i18n.Manager
+	templates            map[string]*template.Template
+	partials             map[string]*template.Template
+	authService          *services.AuthService
+	registrationService  RegistrationWorkflowService
+	passwordResetSvc     *services.PasswordResetService
+	loginService         LoginWorkflowService
+	oidcService          OIDCWorkflowService
+	oidcLogoutStateSvc   *services.OIDCLogoutStateService
+	dayService           *services.DayService
+	symptomService       *services.SymptomService
+	viewerService        *services.ViewerService
+	statsService         *services.StatsService
+	calendarViewService  *services.CalendarViewService
+	calendarFeedService  *services.CalendarFeedService
+	calendarFeedSettings *services.CalendarFeedSettingsService
+	apiKeyService        *services.APIKeyService
+	dashboardViewService *services.DashboardViewService
+	exportService        *services.ExportService
+	importService        *services.ImportService
+	settingsService      *services.SettingsService
+	pregnancyService     *services.PregnancyService
+	settingsViewService  *services.SettingsViewService
+	webhookSettingsSvc   *services.WebhookSettingsService
+	onboardingSvc        *services.OnboardingService
+	setupService         *services.SetupService
+	totpService          *services.TOTPService
+	readinessService     *services.ReadinessService
+	registerPickupTokens RegisterPickupTokenStore
+	auditLogEnabled      bool
+	assetVersion         string
+	// sessionIssuanceFault is nil in production. A test sets it to fail session
+	// minting the way no request can (a crypto or codec failure), to prove a
+	// recovery-code rotation rolls back when its delivery cannot be sealed.
+	sessionIssuanceFault func() error
+	// recoveryCodeIssuanceFault is nil in production. A test sets it to fail
+	// sealing the recovery-code reveal cookie the way no request can (a crypto
+	// or codec failure), the reveal-side twin of sessionIssuanceFault above —
+	// used to prove the register-pickup seal-order fix (WEB-64) leaves the
+	// pickup token retryable when the reveal itself is what fails to seal.
+	recoveryCodeIssuanceFault func() error
+	// now is nil in production, which reads time.Now (clockNow). A test sets it
+	// to meet a today the real clock cannot reach, such as the last accepted day.
+	now func() time.Time
+}
+
+func (handler *Handler) clockNow() time.Time {
+	if handler.now == nil {
+		return time.Now()
+	}
+	return handler.now()
+}
+
+// CalendarDay is one cell of the calendar grid. Every field on it is one the
+// calendar template interpolates: the day's own state is carried as the three
+// rendered forms (CellClass, TextClass, StateKey) rather than as the flags they
+// were derived from, so there is one place to read for what a cell looks like.
+// Re-exposing a raw predicate here means a template or a handler is about to
+// re-decide something buildCalendarDays already decided; the barrier in
+// declaration_reachability_barrier_test.go refuses a field nothing reads.
+type CalendarDay struct {
+	Date                   time.Time
+	DateString             string
+	Day                    int
+	IsToday                bool
+	OpenEditDirectly       bool
+	HasData                bool
+	HasSex                 bool
+	CellClass              string
+	TextClass              string
+	StateKey               string
+	OvulationDot           bool
+	TentativeOvulationMark bool
+	Selectable             bool
+}
+
+type FlashPayload struct {
+	AuthError       string `json:"auth_error,omitempty"`
+	SettingsError   string `json:"settings_error,omitempty"`
+	SettingsSuccess string `json:"settings_success,omitempty"`
+	// ForgotEmail carries the entered address across the two-step password
+	// recovery flow (email -> recovery code). It is the only email kept in the
+	// flash cookie: the cookie is AEAD-encrypted and the redirect-safe
+	// alternatives (URL query param) would expose the address in logs/history.
+	// Login/register error prefill deliberately does NOT round-trip the email
+	// to keep PII out of the cookie on the common failure paths.
+	ForgotEmail string `json:"forgot_password_email,omitempty"`
+	// ExpiresAt is the server-side bound on the flash: setFlashCookie stamps
+	// it, popFlashCookie refuses a payload with none or one in the past. The
+	// cookie's own Expires is a browser hint; a client that kept the sealed
+	// value would otherwise replay the message (and a ForgotEmail prefill)
+	// until the key rotates.
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+const (
+	defaultAuthTokenTTL  = 7 * 24 * time.Hour
+	rememberAuthTokenTTL = 30 * 24 * time.Hour
+)

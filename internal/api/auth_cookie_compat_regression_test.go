@@ -1,0 +1,246 @@
+package api
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/sjfehlen/hearthcycle/internal/models"
+	"github.com/sjfehlen/hearthcycle/internal/services"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
+)
+
+func TestLoginSetsSealedAuthCookieValue(t *testing.T) {
+	app, database := newOnboardingTestApp(t)
+	user := createOnboardingTestUser(t, database, "sealed-auth-cookie@example.com", "StrongPass1", true)
+
+	form := url.Values{
+		"email":    {user.Email},
+		"password": {"StrongPass1"},
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/sessions", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	response, err := app.Test(request, testConfigNoTimeout)
+	if err != nil {
+		t.Fatalf("login request failed: %v", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+
+	authCookie := responseCookie(response.Cookies(), authCookieName)
+	if authCookie == nil || strings.TrimSpace(authCookie.Value) == "" {
+		t.Fatal("expected non-empty auth cookie in login response")
+	}
+	if !strings.HasPrefix(authCookie.Value, secureCookieVersion+".") {
+		t.Fatalf("expected sealed auth cookie with %q prefix, got %q", secureCookieVersion+".", authCookie.Value)
+	}
+
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(authCookie.Value, claims); err == nil {
+		t.Fatal("expected sealed auth cookie value not to be directly parseable as JWT")
+	}
+}
+
+func TestAuthMiddlewareRejectsLegacyJWTAuthCookieFallback(t *testing.T) {
+	app, database := newOnboardingTestApp(t)
+	user := createOnboardingTestUser(t, database, "legacy-auth-cookie@example.com", "StrongPass1", true)
+	legacyToken := buildLegacyJWTForUser(t, user)
+
+	request := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	request.Header.Set("Cookie", authCookieName+"="+legacyToken)
+
+	response, err := app.Test(request, testConfigNoTimeout)
+	if err != nil {
+		t.Fatalf("dashboard request with legacy jwt cookie failed: %v", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("expected status 303 with rejected legacy jwt cookie, got %d", response.StatusCode)
+	}
+	if location := response.Header.Get("Location"); location != "/login" {
+		t.Fatalf("expected redirect to /login, got %q", location)
+	}
+
+	clearedCookie := responseCookie(response.Cookies(), authCookieName)
+	if clearedCookie == nil {
+		t.Fatal("expected response to clear legacy auth cookie")
+	}
+	if clearedCookie.Value != "" {
+		t.Fatalf("expected cleared auth cookie value, got %q", clearedCookie.Value)
+	}
+}
+
+func TestAuthMiddlewareRejectsRevokedAuthSessionCookieAfterForcedResetForHTML(t *testing.T) {
+	app, database := newOnboardingTestApp(t)
+	user := createOnboardingTestUser(t, database, "forced-reset-stale-html@example.com", "StrongPass1", true)
+	authCookie := loginAndExtractAuthCookie(t, app, user.Email, "StrongPass1")
+	forceResetPasswordHash(t, database, user.ID, "EvenStronger2")
+
+	request := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	request.Header.Set("Cookie", authCookie)
+
+	response, err := app.Test(request, testConfigNoTimeout)
+	if err != nil {
+		t.Fatalf("dashboard request with revoked auth cookie failed: %v", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("expected status 303 with revoked auth cookie, got %d", response.StatusCode)
+	}
+	if location := response.Header.Get("Location"); location != "/login" {
+		t.Fatalf("expected redirect to /login, got %q", location)
+	}
+
+	clearedCookie := responseCookie(response.Cookies(), authCookieName)
+	if clearedCookie == nil {
+		t.Fatal("expected response to clear revoked auth cookie")
+	}
+	if clearedCookie.Value != "" {
+		t.Fatalf("expected cleared auth cookie value, got %q", clearedCookie.Value)
+	}
+}
+
+func TestAuthMiddlewareRejectsRevokedAuthSessionCookieForAPI(t *testing.T) {
+	app, database := newOnboardingTestApp(t)
+	user := createOnboardingTestUser(t, database, "forced-reset-stale-api@example.com", "StrongPass1", true)
+	authCookie := loginAndExtractAuthCookie(t, app, user.Email, "StrongPass1")
+	forceResetPasswordHash(t, database, user.ID, "EvenStronger2")
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/stats/overview", nil)
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Cookie", authCookie)
+
+	response, err := app.Test(request, testConfigNoTimeout)
+	if err != nil {
+		t.Fatalf("api request with revoked auth cookie failed: %v", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected status 401 with revoked auth cookie, got %d", response.StatusCode)
+	}
+	if got := readAPIError(t, response.Body); got != "unauthorized" {
+		t.Fatalf("expected unauthorized api error, got %q", got)
+	}
+
+	clearedCookie := responseCookie(response.Cookies(), authCookieName)
+	if clearedCookie == nil {
+		t.Fatal("expected api response to clear revoked auth cookie")
+	}
+	if clearedCookie.Value != "" {
+		t.Fatalf("expected cleared auth cookie value, got %q", clearedCookie.Value)
+	}
+}
+
+func buildLegacyJWTForUser(t *testing.T, user models.User) string {
+	t.Helper()
+
+	// Session version 1 is pinned deliberately rather than read from the
+	// fixture: ResolveAuthSession checks the version before the role, so a
+	// mismatched one would make this token die in the revoked arm instead of
+	// the legacy-shape arm the test names.
+	signed, _, err := services.BuildAuthSessionTokenWithVersionAndSessionID([]byte("test-secret-key"), user.ID, user.Role, 1, time.Hour, time.Now())
+	if err != nil {
+		t.Fatalf("sign legacy jwt token: %v", err)
+	}
+	return signed
+}
+
+func forceResetPasswordHash(t *testing.T, database *gorm.DB, userID uint, password string) {
+	t.Helper()
+
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatalf("hash forced-reset password: %v", err)
+	}
+
+	updateResult := database.Model(&models.User{}).
+		Where("id = ?", userID).
+		Updates(map[string]any{
+			"password_hash":        string(passwordHash),
+			"must_change_password": true,
+		})
+	if err := updateResult.Error; err != nil {
+		t.Fatalf("mark user forced-reset state: %v", err)
+	}
+}
+
+// TestAuthMiddlewareMapsSessionResolveErrorsToClearedAuthCookie drives the
+// authenticateRequest switch that maps ResolveAuthSession failures onto the
+// generic "clear the cookie and bounce to /login" response. Two arms are
+// reachable with a sealed cookie: an expired-but-well-formed token, and a valid
+// token whose user id no longer resolves (ErrAuthInvalidCreds).
+func TestAuthMiddlewareMapsSessionResolveErrorsToClearedAuthCookie(t *testing.T) {
+	app, database := newOnboardingTestApp(t)
+	user := createOnboardingTestUser(t, database, "auth-session-resolve-errors@example.com", "StrongPass1", true)
+
+	codec, err := newSecureCookieCodec([]byte("test-secret-key"))
+	if err != nil {
+		t.Fatalf("init secure cookie codec: %v", err)
+	}
+
+	// A well-formed session token whose TTL already elapsed: parsing reports
+	// expiry before any user lookup, exercising the token-expired arm.
+	expiredToken, _, err := services.BuildAuthSessionTokenWithVersionAndSessionID([]byte("test-secret-key"), user.ID, user.Role, 1, time.Hour, time.Now().Add(-2*time.Hour))
+	if err != nil {
+		t.Fatalf("build expired session token: %v", err)
+	}
+	sealedExpired, err := codec.seal(authCookieName, []byte(expiredToken))
+	if err != nil {
+		t.Fatalf("seal expired session token: %v", err)
+	}
+
+	// A valid, unexpired token for a user id that does not exist, so
+	// ResolveAuthSession's FindByID fails and returns ErrAuthInvalidCreds.
+	unknownUserToken, _, err := services.BuildAuthSessionTokenWithVersionAndSessionID([]byte("test-secret-key"), user.ID+900000, user.Role, 0, time.Hour, time.Now())
+	if err != nil {
+		t.Fatalf("build unknown-user session token: %v", err)
+	}
+	sealedUnknownUser, err := codec.seal(authCookieName, []byte(unknownUserToken))
+	if err != nil {
+		t.Fatalf("seal unknown-user session token: %v", err)
+	}
+
+	testCases := []struct {
+		name        string
+		cookieValue string
+	}{
+		{name: "expired session token", cookieValue: sealedExpired},
+		{name: "unknown user credentials", cookieValue: sealedUnknownUser},
+	}
+
+	for _, testCase := range testCases {
+
+		t.Run(testCase.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+			request.Header.Set("Cookie", authCookieName+"="+testCase.cookieValue)
+
+			response, err := app.Test(request, testConfigNoTimeout)
+			if err != nil {
+				t.Fatalf("dashboard request failed: %v", err)
+			}
+			defer func() { _ = response.Body.Close() }()
+
+			if response.StatusCode != http.StatusSeeOther {
+				t.Fatalf("expected status 303, got %d", response.StatusCode)
+			}
+			if location := response.Header.Get("Location"); location != "/login" {
+				t.Fatalf("expected redirect to /login, got %q", location)
+			}
+			clearedCookie := responseCookie(response.Cookies(), authCookieName)
+			if clearedCookie == nil {
+				t.Fatal("expected response to clear the auth cookie")
+			}
+			if clearedCookie.Value != "" {
+				t.Fatalf("expected cleared auth cookie value, got %q", clearedCookie.Value)
+			}
+		})
+	}
+}

@@ -1,0 +1,43 @@
+{{define "settings_import_section_content"}}
+  <details
+    open
+    data-settings-section
+    class="card settings-section p-4 sm:p-5 space-y-3"
+    data-import-section
+    data-import-csrf="{{.CSRFToken}}"
+    data-import-account="{{.DayFormAccount}}"
+    data-import-success-template="{{t .Messages "settings.import_success"}}"
+    data-import-empty="{{t .Messages "settings.import_empty"}}"
+    data-import-failed="{{t .Messages "settings.import_failed"}}"
+    data-import-invalid-file="{{t .Messages "settings.import_invalid_file"}}"
+    data-import-too-large="{{t .Messages "settings.import_too_large"}}"
+    data-import-account-changed="{{t .Messages "settings.error.account_changed"}}"
+    id="settings-import">
+    <summary class="settings-section-summary">
+      <h2 class="journal-subtitle"><span aria-hidden="true">{{template "icon" "box"}}</span> {{t .Messages "settings.import_title"}}</h2>
+    </summary>
+    <p id="settings-import-desc" class="journal-muted mt-1 text-sm">{{t .Messages "settings.import_description"}}</p>
+
+    {{/* One file field and its submit: a row, not two stacked blocks. */}}
+    <form data-import-form novalidate class="space-y-2">
+      <label class="field-label" for="settings-import-file">{{t .Messages "settings.import_choose_file"}}</label>
+
+      <div class="settings-form-actions">
+        <input
+          id="settings-import-file"
+          type="file"
+          accept=".json,application/json"
+          class="input-field w-auto"
+          aria-describedby="settings-import-desc"
+          data-import-file>
+        <button
+          type="submit"
+          class="btn-secondary"
+          data-import-submit
+          data-save-button
+          data-saving-label="{{t .Messages "common.saving"}}">{{t .Messages "settings.import_submit"}}</button>
+        <div id="settings-import-status" class="save-status text-sm" data-import-status aria-live="polite"></div>
+      </div>
+    </form>
+  </details>
+{{end}}

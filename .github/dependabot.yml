@@ -1,0 +1,72 @@
+# Dependabot keeps Go modules, npm packages, GitHub Actions (SHA pins), the
+# Docker base image, and compose-file image tags current between manual
+# review passes.
+# https://docs.github.com/code-security/dependabot/dependabot-version-updates
+version: 2
+updates:
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      go-minor-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # A pre-release golang builder is refused by CI, not here. Dependabot treats
+    # `1.27rc2` as simply newer than `1.26.6` and opened exactly that bump, which
+    # merged: the release image was then compiled by a release candidate while
+    # every CI Go job kept resolving its toolchain from go.mod's 1.26.6 —
+    # GOTOOLCHAIN upgrades but never downgrades, so nothing pulled the builder
+    # back. `Builder toolchain matches go.mod` in ci.yml now fails any diff where
+    # the two disagree, which is what closes that lane.
+    #
+    # An `ignore` entry here would only stop the pull request being offered, and
+    # it cannot be written: a docker ignore condition takes version requirements,
+    # so `"*rc*"` is rejected outright — and an invalid file stops Dependabot for
+    # EVERY ecosystem in this repository, not just this entry. Trading a working
+    # security-update feed for a pull request CI already refuses is the wrong way
+    # round.
+
+  # docker-compose (GA since 2025) tracks image: tags in compose manifests —
+  # the operator baseline at the repo root plus every example stack under
+  # docs/examples/ (postgres, caddy, nginx and their combinations), so pinned
+  # postgres/caddy/nginx release tags don't silently age. One grouped PR per
+  # directory keeps a multi-image stack bump reviewable as a unit.
+  - package-ecosystem: "docker-compose"
+    directories:
+      - "/"
+      - "/docs/examples/postgres"
+      - "/docs/examples/reverse-proxy/caddy"
+      - "/docs/examples/reverse-proxy/caddy-postgres"
+      - "/docs/examples/reverse-proxy/nginx"
+      - "/docs/examples/reverse-proxy/nginx-postgres"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      compose-images:
+        patterns: ["*"]

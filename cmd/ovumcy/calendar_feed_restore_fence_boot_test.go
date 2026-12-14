@@ -1,0 +1,144 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sjfehlen/hearthcycle/internal/bootstrap"
+	"github.com/sjfehlen/hearthcycle/internal/db"
+	"github.com/sjfehlen/hearthcycle/internal/models"
+	"github.com/sjfehlen/hearthcycle/internal/services"
+)
+
+// TestMustEnforceCalendarFeedRestoreFenceAcrossBoots drives the real boot
+// wrapper against a real migrated SQLite database. The two facts it pins are
+// the ones the wrapper alone can be wrong about: a restart with the fence in
+// place keeps the marker byte-identical, and a restart whose fence file was
+// replaced (what a restored database looks like from the fence's side) mints a
+// new one. The disarm semantics are proven in internal/db, the decision table
+// in internal/services.
+func TestMustEnforceCalendarFeedRestoreFenceAcrossBoots(t *testing.T) {
+	fencePath := filepath.Join(t.TempDir(), "calendar-feed.fence")
+	database, err := db.OpenDatabase(db.Config{Driver: db.DriverSQLite, SQLitePath: filepath.Join(t.TempDir(), "fence-boot.db")})
+	if err != nil {
+		t.Fatalf("OpenDatabase: %v", err)
+	}
+	t.Cleanup(func() { closeDatabase(database) })
+	repositories, fence := bootstrap.BuildRepositories(database, fencePath)
+
+	mustEnforceCalendarFeedRestoreFence(fence)
+	first := storedFenceMarker(t, repositories)
+	if first == "" {
+		t.Fatal("first boot must record a non-empty fence marker")
+	}
+	onDisk, err := os.ReadFile(fencePath)
+	if err != nil {
+		t.Fatalf("the fence file must exist after the first boot: %v", err)
+	}
+	if strings.TrimSpace(string(onDisk)) != first {
+		t.Fatalf("both halves must hold the same token; file %q, app_state %q", strings.TrimSpace(string(onDisk)), first)
+	}
+
+	mustEnforceCalendarFeedRestoreFence(fence)
+	if second := storedFenceMarker(t, repositories); second != first {
+		t.Fatalf("an ordinary restart must keep the marker (before=%q, after=%q)", first, second)
+	}
+
+	// A database that came back from a backup carries a marker this fence file
+	// never wrote. Rewriting the file is the same disagreement seen from the
+	// other side, and is what a test can stage without a second database.
+	if err := os.WriteFile(fencePath, []byte("a-different-generation\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	mustEnforceCalendarFeedRestoreFence(fence)
+	third := storedFenceMarker(t, repositories)
+	if third == first || third == "a-different-generation" || third == "" {
+		t.Fatalf("a disagreeing fence must mint a fresh marker (before=%q, after=%q)", first, third)
+	}
+}
+
+// TestMustEnforceCalendarFeedRestoreFenceWithoutAFenceDoesNotStopTheBoot pins
+// the deployment decision this fix rests on: an operator who pulls the new
+// image without adding the mount gets a booting instance with its feeds
+// disarmed, not a container that will not start. It also pins that nothing is
+// recorded, so the next unanchored boot cannot read as agreement.
+func TestMustEnforceCalendarFeedRestoreFenceWithoutAFenceDoesNotStopTheBoot(t *testing.T) {
+	database, err := db.OpenDatabase(db.Config{Driver: db.DriverSQLite, SQLitePath: filepath.Join(t.TempDir(), "fence-unanchored.db")})
+	if err != nil {
+		t.Fatalf("OpenDatabase: %v", err)
+	}
+	t.Cleanup(func() { closeDatabase(database) })
+	repositories, fence := bootstrap.BuildRepositories(database, "")
+
+	mustEnforceCalendarFeedRestoreFence(fence)
+
+	if marker := storedFenceMarker(t, repositories); marker != "" {
+		t.Fatalf("an unanchored boot must record no marker, got %q", marker)
+	}
+}
+
+// TestCalendarFeedRestoreFenceStartupMessage pins the operator-facing log line.
+// The unanchored line is the one that has to carry a remedy: it is the only
+// signal an operator gets that their feeds are being cleared on every start,
+// and it has to name the variable and say the mount must be outside the backup.
+func TestCalendarFeedRestoreFenceStartupMessage(t *testing.T) {
+	if got := calendarFeedRestoreFenceStartupMessage(services.CalendarFeedRestoreFenceOutcome{}); got != "" {
+		t.Fatalf("an agreeing fence must log nothing, got %q", got)
+	}
+
+	firstBoot := calendarFeedRestoreFenceStartupMessage(services.CalendarFeedRestoreFenceOutcome{FirstBoot: true})
+	if !strings.Contains(firstBoot, "restore fence armed") {
+		t.Fatalf("first boot must confirm the fence armed, got %q", firstBoot)
+	}
+
+	broken := calendarFeedRestoreFenceStartupMessage(services.CalendarFeedRestoreFenceOutcome{ContinuityBroken: true, DisarmedFeeds: 2})
+	if !strings.Contains(broken, "2 armed calendar feed(s) disarmed") || !strings.Contains(broken, "backup restore") {
+		t.Fatalf("a broken fence must name the count and the cause, got %q", broken)
+	}
+
+	// UnanchoredHistory qualifies ContinuityBroken rather than replacing it, so
+	// both flags are set together on this outcome. The switch must still read
+	// it as the unanchored-history case, not the plain backup-restore one: the
+	// two share a cause (ContinuityBroken) but need different operator text,
+	// and a case-order slip would silently produce the wrong line.
+	unanchoredHistory := calendarFeedRestoreFenceStartupMessage(services.CalendarFeedRestoreFenceOutcome{
+		ContinuityBroken:  true,
+		UnanchoredHistory: true,
+		DisarmedFeeds:     5,
+	})
+	if strings.Contains(unanchoredHistory, "backup restore") {
+		t.Fatalf("an unanchored-history fence must not read as a backup restore, got %q", unanchoredHistory)
+	}
+	for _, want := range []string{"armed for the first time on a database that had already run without one", "5 armed calendar feed(s) disarmed", "not a restore", "Later starts disarm nothing"} {
+		if !strings.Contains(unanchoredHistory, want) {
+			t.Fatalf("the unanchored-history line must contain %q, got %q", want, unanchoredHistory)
+		}
+	}
+
+	unanchored := calendarFeedRestoreFenceStartupMessage(services.CalendarFeedRestoreFenceOutcome{
+		Unanchored:      true,
+		UnanchoredCause: errors.New("read-only file system"),
+		DisarmedFeeds:   3,
+	})
+	for _, want := range []string{"CALENDAR_FEED_FENCE_PATH", "NOT part of any database backup", "every start will disarm again", "3 armed calendar feed(s) disarmed", "database half of the fence marker dropped"} {
+		if !strings.Contains(unanchored, want) {
+			t.Fatalf("the unanchored line must contain %q, got %q", want, unanchored)
+		}
+	}
+}
+
+func storedFenceMarker(t *testing.T, repositories *db.Repositories) string {
+	t.Helper()
+	value, found, err := repositories.AppState.Get(context.Background(), models.AppStateKeyCalendarFeedRestoreFence)
+	if err != nil {
+		t.Fatalf("AppState.Get: %v", err)
+	}
+	if !found {
+		return ""
+	}
+	return value
+}

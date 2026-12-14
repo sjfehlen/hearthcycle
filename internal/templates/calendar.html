@@ -1,0 +1,193 @@
+{{define "content"}}
+<section class="space-y-6">
+  <div class="card flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+    <div>
+      <h1 class="journal-subtitle" data-title-key="calendar.title">{{t .Messages "calendar.title"}}</h1>
+      <p class="journal-muted mt-1" data-calendar-month-label>{{.MonthLabel}}</p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2" data-calendar-month-nav>
+      {{if .PrevMonth}}
+      <a href="/calendar?month={{.PrevMonth}}" class="btn-secondary">{{t .Messages "calendar.prev"}}</a>
+      {{else}}
+      <span class="btn-secondary btn-disabled" aria-disabled="true">{{t .Messages "calendar.prev"}}</span>
+      {{end}}
+      {{if .NextMonth}}
+      <a href="/calendar?month={{.NextMonth}}" class="btn-secondary">{{t .Messages "calendar.next"}}</a>
+      {{else}}
+      <span class="btn-secondary btn-disabled" aria-disabled="true">{{t .Messages "calendar.next"}}</span>
+      {{end}}
+      <a href="/calendar" class="btn-secondary btn-compact" data-calendar-today data-action-weight="secondary">{{t .Messages "calendar.today"}}</a>
+    </div>
+  </div>
+
+  {{/* The day editor is fetched from /calendar/day/:date, so no day write is
+       rendered here. This header puts the account this page was rendered for on
+       every request made from inside it — day buttons, the editor loader, the
+       grid refresh and each write from the fetched editor — so a request that
+       reaches the server under another account's session is refused. It sits
+       on the view, outside what the grid refresh swaps. */}}
+  {{/* A refusal notice painted into the grid or the editor is inserted into a
+       node that did not exist a moment earlier, which a screen reader does not
+       announce. This region is rendered with the page and outside everything a
+       swap replaces, so the refusal text is written into something already
+       being watched. */}}
+  <div class="sr-only" role="status" aria-live="polite" data-calendar-refusal-announcer></div>
+
+  <div
+    class="grid gap-6 lg:grid-cols-[2fr_1fr]"
+    data-calendar-view
+    hx-headers='{"X-Ovumcy-Day-Form-Account": "{{.DayFormAccount}}"}'
+    data-usage-goal="{{.CurrentUser.UsageGoal}}"
+    data-selected-date="{{.SelectedDate}}">
+    <div
+      id="calendar-grid-refresh"
+      hx-get="/calendar?month={{.MonthValue}}"
+      hx-trigger="calendar-day-updated from:body"
+      hx-select="#calendar-grid-panel"
+      hx-target="#calendar-grid-panel"
+      hx-swap="outerHTML"
+      class="hidden"></div>
+
+    <section
+      id="calendar-grid-panel"
+      class="card p-2 sm:p-5">
+      {{/* The legend leads the grid: it explains an encoding the reader is
+           about to use, so it has to be on screen while the month is. The
+           entries are concepts, not CSS states — each swatch paints exactly
+           what the matching day cell paints. Each one is listed only when the
+           service says the grid draws it for this view (CalendarLegend), so a
+           legend never promises a mark the grid withholds; the dash marks a
+           projection no temperature shift has confirmed yet. */}}
+      {{if .CalendarLegend.Any}}
+      <div class="calendar-legend mobile-safe-target mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5" data-calendar-legend>
+        {{if .CalendarLegend.PeriodRecorded}}
+        <span class="legend-item"><span class="legend-swatch legend-swatch-period" aria-hidden="true"></span>{{t .Messages "calendar.legend.period_recorded"}}</span>
+        {{end}}
+        {{if .CalendarLegend.PredictedPeriod}}
+        <span class="legend-item"><span class="legend-swatch legend-swatch-predicted" aria-hidden="true"></span>{{t .Messages "calendar.legend.predicted_period"}}</span>
+        {{end}}
+        {{if .CalendarLegend.StartWindow}}
+        <span class="legend-item"><span class="legend-swatch legend-swatch-start-window" aria-hidden="true"></span>{{t .Messages "calendar.legend.start_window"}}</span>
+        {{end}}
+        {{if .CalendarLegend.Fertility}}
+        <span class="legend-item"><span class="legend-swatch legend-swatch-fertile" aria-hidden="true"></span>{{t .Messages "calendar.legend.fertility"}}</span>
+        {{end}}
+        {{if .CalendarLegend.PredictedPeriodInFertility}}
+        <span class="legend-item"><span class="legend-swatch legend-swatch-overlap-period-fertile" aria-hidden="true"></span>{{t .Messages "calendar.legend.predicted_period_in_fertility"}}</span>
+        {{end}}
+        {{if .CalendarLegend.OvulationTentative}}
+        <span class="legend-item"><span class="calendar-ovulation-dot" aria-hidden="true"></span><span class="calendar-ovulation-dash" aria-hidden="true"></span>{{t .Messages "calendar.legend.ovulation_group"}}</span>
+        {{else if .CalendarLegend.OvulationEstimate}}
+        <span class="legend-item"><span class="calendar-ovulation-dot" aria-hidden="true"></span>{{t .Messages "calendar.legend.ovulation_estimate"}}</span>
+        {{end}}
+        {{if .CalendarLegend.Today}}
+        <span class="legend-item"><span class="legend-swatch legend-swatch-today" aria-hidden="true"></span>{{t .Messages "calendar.tag.today"}}</span>
+        {{end}}
+        {{if .CalendarLegend.LoggedEntry}}
+        <span class="legend-item"><span class="calendar-data-marker" aria-hidden="true"></span><span class="calendar-sex-marker" aria-hidden="true">{{template "icon" "heart"}}</span>{{t .Messages "calendar.legend.logged_entry"}}</span>
+        {{end}}
+      </div>
+      {{end}}
+
+      <div class="mb-2 grid grid-cols-7 gap-1 text-center text-xs font-semibold uppercase tracking-wide journal-muted sm:mb-3 sm:gap-2">
+        {{range .WeekdayKeys}}<span>{{t $.Messages .}}</span>{{end}}
+      </div>
+
+      <div class="grid grid-cols-7 gap-1 sm:gap-2">
+        {{range .CalendarDays}}
+        <div class="relative">
+          <button
+            type="button"
+            {{if .Selectable}}
+            hx-get="/calendar/day/{{.DateString}}{{if .OpenEditDirectly}}?mode=edit{{end}}"
+            hx-target="#day-editor"
+            hx-swap="innerHTML"
+            {{else}}
+            disabled
+            {{end}}
+            data-day="{{.DateString}}"
+            data-calendar-state="{{.StateKey}}"
+            data-calendar-has-data="{{if .HasData}}true{{else}}false{{end}}"
+            data-calendar-has-sex="{{if .HasSex}}true{{else}}false{{end}}"
+            aria-label="{{formatLocalizedDate $.Lang .Date "display"}}"
+            class="{{.CellClass}}{{if eq .DateString $.SelectedDate}} selected{{end}}">
+            <div class="calendar-cell-header">
+              <span class="{{.TextClass}}">{{.Day}}</span>
+              {{if .IsToday}}
+              <span class="calendar-today-pill" title="{{t $.Messages "calendar.tag.today"}}">
+                <span class="calendar-tag-label-full">{{t $.Messages "calendar.tag.today"}}</span>
+                <span class="calendar-tag-label-short">{{t $.Messages "calendar.tag.today_short"}}</span>
+              </span>
+              {{end}}
+            </div>
+
+            <div class="calendar-cell-markers">
+              {{if .HasData}}
+              <span class="calendar-data-marker" title="{{t $.Messages "calendar.data_logged"}}"></span>
+              {{end}}
+              {{if .OvulationDot}}
+              <span class="calendar-ovulation-dot" title="{{t $.Messages "calendar.ovulation_icon"}}"></span>
+              {{end}}
+              {{if .TentativeOvulationMark}}
+              <span class="calendar-ovulation-dash" title="{{t $.Messages "calendar.ovulation_tentative"}}"></span>
+              {{end}}
+              {{if .HasSex}}
+              <span class="calendar-sex-marker" title="{{t $.Messages "calendar.sex_logged"}}" aria-hidden="true">{{template "icon" "heart"}}</span>
+              {{end}}
+            </div>
+          </button>
+
+        </div>
+        {{end}}
+      </div>
+
+      {{if .LateCycle.Visible}}
+      <div class="mt-4">
+        {{template "late_cycle_notice" .}}
+      </div>
+      {{end}}
+
+      {{if or .HasPredictionExplanationPrimary .HasPredictionExplanationSecondary}}
+      <div class="mt-4 space-y-2" data-calendar-prediction-explainer data-explainer-primary-key="{{.PredictionExplanationPrimaryKey}}" data-explainer-secondary-key="{{.PredictionExplanationSecondaryKey}}">
+        {{if .HasPredictionExplanationPrimary}}
+        <p class="journal-muted text-sm">{{template "prediction_explainer_primary" .}}</p>
+        {{end}}
+        {{if .HasPredictionExplanationSecondary}}
+        <p class="journal-muted text-sm">{{t .Messages .PredictionExplanationSecondaryKey}}</p>
+        {{end}}
+      </div>
+      {{end}}
+
+    </section>
+
+    <aside id="day-editor" class="card p-4 sm:p-5">
+      {{if .SelectedDate}}
+      <div
+        hx-get="/calendar/day/{{.SelectedDate}}{{if .SelectedDateEditMode}}?mode=edit{{end}}"
+        hx-trigger="load"
+        hx-target="#day-editor"
+        hx-swap="innerHTML">
+        <div class="calendar-day-skeleton" aria-hidden="true">
+          <div class="calendar-day-skeleton-line"></div>
+          <div class="calendar-day-skeleton-line calendar-day-skeleton-line-short"></div>
+          <div class="calendar-day-skeleton-chip-row">
+            <span class="calendar-day-skeleton-chip"></span>
+            <span class="calendar-day-skeleton-chip"></span>
+            <span class="calendar-day-skeleton-chip"></span>
+          </div>
+        </div>
+        <p class="journal-muted">{{t .Messages "calendar.loading_day"}}</p>
+      </div>
+      {{else}}
+      <p class="journal-muted">{{t .Messages "calendar.select_day"}}</p>
+      {{end}}
+    </aside>
+  </div>
+
+  {{if .IsOwner}}
+  <p class="journal-muted text-sm" data-calendar-prediction-disclaimer>{{t .Messages "medical.disclaimer"}}</p>
+  {{end}}
+</section>
+
+{{end}}

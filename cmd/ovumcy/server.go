@@ -1,0 +1,480 @@
+package main
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"log"
+	"mime"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/compress"
+	"github.com/gofiber/fiber/v3/middleware/csrf"
+	"github.com/gofiber/fiber/v3/middleware/limiter"
+	"github.com/gofiber/fiber/v3/middleware/logger"
+	"github.com/gofiber/fiber/v3/middleware/recover"
+	"github.com/gofiber/fiber/v3/middleware/static"
+	"github.com/sjfehlen/hearthcycle/internal/api"
+	"github.com/sjfehlen/hearthcycle/internal/security"
+	staticassets "github.com/sjfehlen/hearthcycle/web"
+)
+
+const (
+	headerXContentTypeOptions     = "X-Content-Type-Options"
+	headerReferrerPolicy          = "Referrer-Policy"
+	headerPermissionsPolicy       = "Permissions-Policy"
+	headerCrossOriginOpenerPolicy = "Cross-Origin-Opener-Policy"
+	headerXFrameOptions           = "X-Frame-Options"
+	headerContentSecurityPolicy   = "Content-Security-Policy"
+	headerStrictTransportSecurity = "Strict-Transport-Security"
+
+	xContentTypeOptionsNoSniff     = "nosniff"
+	referrerPolicyStrictOrigin     = "strict-origin-when-cross-origin"
+	permissionsPolicyDefault       = "geolocation=(), camera=(), microphone=(), accelerometer=(), gyroscope=(), payment=(), usb=(), interest-cohort=(), ambient-light-sensor=()"
+	crossOriginOpenerPolicyDefault = "same-origin"
+	xFrameOptionsDeny              = "DENY"
+	contentSecurityPolicyDefault   = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; worker-src 'none'"
+	strictTransportSecurityDefault = "max-age=31536000; includeSubDomains"
+
+	// maxRequestBodyBytes caps the raw HTTP request body. It is sized for the
+	// largest supported JSON restore: services.MaxImportEntries (20000) day
+	// records serialize to ~8-12 MiB, so 16 MiB keeps the documented import
+	// capacity reachable over HTTP with headroom, while still bounding the body
+	// far below fiber's per-connection buffers. Exceeding it yields a mapped 413
+	// (newOvumcyErrorHandler → handler.RespondTransportError, stable key
+	// "request_too_large") rather than a bare fasthttp error.
+	maxRequestBodyBytes = 16 << 20
+
+	// maxRequestHeadBytes is the server read buffer, which bounds a request's
+	// whole head — start line plus every header, cookies included. A head that
+	// does not fit is refused with a mapped 431 (newOvumcyErrorHandler →
+	// handler.RespondRequestHeadersTooLarge, stable key
+	// "request_headers_too_large") before any middleware runs. It is pinned
+	// here rather than left to the framework default, which a Fiber release
+	// may change (3.6 doubled it to 8 KB): the limit is a documented operator
+	// fact (docs/self-hosted.md), not an implementation detail.
+	maxRequestHeadBytes = 16384
+
+	// staticAssetMaxAgeSeconds is the Cache-Control max-age (1 hour) fiber sets
+	// on /static responses. Assets are cache-busted by a ?v=<build revision>
+	// query on their <link>/<script> URLs (see base.html), so a stale bundle
+	// self-heals on the next release; the short TTL bounds how long an
+	// unversioned direct fetch can serve stale bytes while still avoiding
+	// constant revalidation.
+	staticAssetMaxAgeSeconds = 3600
+)
+
+// codecov:ignore:start -- main() composition-root wiring: this function only
+// assembles the real Fiber app (middleware registration order, static-asset
+// mount, ROUTE REGISTRATION via api.RegisterRoutes, the catch-all NotFound)
+// for the actual binary. Every collaborator it calls is independently unit-
+// tested (fiberConfig, configureFiberMiddleware, newStaticAssetHandler) or
+// exercised through the internal/api test helper that builds its own app and
+// calls api.RegisterRoutes directly (registerPageRoutes/registerV1APIRoutes
+// live in internal/api/routes.go, not here) — but newFiberApp itself, as the
+// exact sequence a new endpoint's route/middleware wiring lands in, is only
+// ever invoked by main() and is exercised by image-smoke/e2e. Any FUTURE route
+// registration or dependency-construction line added inside this function stays
+// covered by this region — do not add a new per-line codecov:ignore for it.
+// If new code here starts making a decision (not just wiring an
+// already-tested collaborator), pull it into its own tested function instead.
+func newFiberApp(config runtimeConfig, handler *api.Handler) *fiber.App {
+	app := fiber.New(fiberConfig(config.Proxy, handler))
+	configureFiberMiddleware(app, config, handler)
+	registerStaticContentTypes()
+	app.Use("/static", newStaticAssetHandler())
+	api.RegisterRoutes(app, handler)
+	app.Use(handler.NotFound)
+	return app
+}
+
+// codecov:ignore:end
+
+func registerStaticContentTypes() {
+	if err := mime.AddExtensionType(".webmanifest", "application/manifest+json"); err != nil {
+		log.Printf("register .webmanifest MIME type: %v", err) // codecov:ignore -- defensive: a valid extension/type pair never errors.
+	}
+}
+
+// newStaticAssetHandler serves the browser static assets embedded into the
+// binary (staticassets.Files) via fiber's static middleware, so the runtime
+// needs no on-disk web/static directory. MaxAge preserves the same public
+// Cache-Control max-age (staticAssetMaxAgeSeconds) the handler emitted under
+// Fiber v2; assets are cache-busted by the ?v=<build revision> query on their
+// URLs (see base.html). The root argument is empty because the assets are
+// supplied as an io/fs.FS via Config.FS (Fiber v3 requires an empty root for
+// fs.FS-backed serving); on a miss the middleware resets to a clean response
+// and calls c.Next(), so unknown /static paths fall through to the app's
+// NotFound handler exactly as before.
+func newStaticAssetHandler() fiber.Handler {
+	assets, err := fs.Sub(staticassets.Files, "static")
+	if err != nil {
+		log.Fatalf("static assets init failed: %v", err) // codecov:ignore -- unreachable: the embedded static/ subtree always exists at build time.
+	}
+	return static.New("", static.Config{
+		FS:     assets,
+		MaxAge: staticAssetMaxAgeSeconds,
+	})
+}
+
+func fiberConfig(proxy proxySettings, handler *api.Handler) fiber.Config {
+	appConfig := fiber.Config{
+		AppName:        "HearthCycle",
+		ErrorHandler:   newOvumcyErrorHandler(handler),
+		BodyLimit:      maxRequestBodyBytes,
+		ReadBufferSize: maxRequestHeadBytes,
+		ReadTimeout:    30 * time.Second,
+		// Socket deadlines, not work budgets. fasthttp arms the write deadline
+		// only after the handler has returned, so WriteTimeout caps writing a
+		// finished response and never how long the handler took to build it.
+		// What bounds a request inside the app is api.RequestBudget, an
+		// independent constant sized by the widest legitimate request; the two
+		// share a value today and change for unrelated reasons. Pinned by
+		// TestWriteTimeoutBoundsTheResponseWriteNotTheHandler.
+		WriteTimeout: 60 * time.Second,
+		IdleTimeout:  120 * time.Second,
+	}
+	if !proxy.Enabled {
+		return appConfig
+	}
+	// Fiber v3 collapses v2's EnableTrustedProxyCheck+TrustedProxies into
+	// TrustProxy (the on/off switch) plus TrustProxyConfig.Proxies (the exact
+	// IP/CIDR allowlist). EnableIPValidation keeps the same name and meaning.
+	// Proxies must list only literal IPs/CIDRs (no Loopback/Private/LinkLocal
+	// convenience flags) so fiber's trusted set stays byte-for-byte identical to
+	// the boundary trustedProxyMatcher parses for the rate-limit key generator.
+	appConfig.ProxyHeader = proxy.Header
+	appConfig.TrustProxy = true
+	appConfig.EnableIPValidation = true
+	appConfig.TrustProxyConfig = fiber.TrustProxyConfig{Proxies: proxy.TrustedProxies}
+	return appConfig
+}
+
+// newOvumcyErrorHandler builds the top-level Fiber error handler, closed over
+// the composition root's single *api.Handler. It answers EVERY error in the
+// app's own format: an explicit *fiber.Error keeps its status and is rendered
+// through the shared mapped-error negotiation (handler.RespondTransportError →
+// JSON envelope for API clients, localized status fragment for HTMX and for a
+// plain HTML navigation submitting POST /lang), while anything else — a raw
+// error, a recovered panic — becomes a generic 500 rendered the same way.
+// Handlers and middleware therefore return the *fiber.Error rather than
+// answering it themselves, so the request log's safe_error still records why
+// the request was refused.
+//
+// This runs on requests fiber never routed at all — a request head or body
+// that overflowed before any middleware ran — so it cannot assume
+// LanguageMiddleware has resolved the request's locale catalogue.
+// handler.RespondTransportError and handler.RespondRequestHeadersTooLarge
+// resolve it themselves before rendering either markup arm, so the localized
+// fragment still carries real copy rather than the raw machine key.
+//
+// Only the status crosses the boundary. Neither the *fiber.Error's message nor
+// the raw error's text reaches the body: framework messages are bare English
+// that no client can branch on, and raw errors can carry internal detail such as
+// table names, file paths, or driver messages. The client receives the app's
+// stable key instead.
+//
+// The envelope is app-wide by contract, not a courtesy extended to whichever
+// rejections happened to be noticed — a mixed format costs every client a second
+// parse path, and the pre-routing rejections that used to be the only mapped
+// ones (413, 431) are simply the two the framework raises most visibly. See
+// docs/SECURITY_INVARIANTS.md for the surrounding transport invariants.
+//
+// The same pre-routing path means securityHeadersMiddleware never ran, yet a
+// body-limit 413 on a plain form route renders the full refusal page — scripts,
+// forms, the CSRF meta tag — so the handler stamps the security headers itself.
+// HSTS is left to the routed responses: this constructor has no runtime config,
+// and the policy a browser already holds does not depend on one refused request.
+func newOvumcyErrorHandler(handler *api.Handler) fiber.ErrorHandler {
+	return func(c fiber.Ctx, err error) error {
+		setSecurityHeaders(c, false)
+		// A head fasthttp could not parse (431, 400, 408) arrives here reset, and
+		// fiber has first run the app-wide middleware on it as an empty "GET /":
+		// the CSRF middleware has minted a cookie for a request that never
+		// existed, and would overwrite the browser's own. The reset head carries
+		// no header at all, which a parsed HTTP/1.1 request (Host is mandatory)
+		// never does. Not keyed on status: a body-limit 413 arrives with its head
+		// parsed, and its page renders the token that cookie carries.
+		if c.Request().Header.Len() == 0 {
+			c.Response().Header.DelAllCookies()
+		}
+		// The CSRF check's refusal is a 403 like the role guards', but it answers
+		// under a key of its own so a client can tell a stale token from a
+		// forbidden account.
+		if errors.Is(err, api.ErrCSRFRefused) {
+			return handler.RespondCSRFRefused(c)
+		}
+		var fiberErr *fiber.Error
+		if !errors.As(err, &fiberErr) {
+			return handler.RespondTransportError(c, fiber.StatusInternalServerError)
+		}
+		// A request head that overflows the read buffer answers through the same
+		// mapped spec as everything else — RespondRequestHeadersTooLarge resolves the
+		// identical 431 entry — plus an explicit log line. Without that line the
+		// rejection is effectively invisible to the operator: the head never parsed,
+		// so by the time the request logger runs the context carries no method or
+		// path and the entry reads "404 | GET | /" — indistinguishable from ordinary
+		// not-found noise, while the user is looking at a 431. Nothing about the
+		// request is logged; there is nothing parsed to log.
+		if fiberErr.Code == fiber.StatusRequestHeaderFieldsTooLarge {
+			log.Printf("request rejected: 431 request header fields too large — the request head did not fit the server read buffer")
+			return handler.RespondRequestHeadersTooLarge(c)
+		}
+		return handler.RespondTransportError(c, fiberErr.Code)
+	}
+}
+
+func configureFiberMiddleware(app *fiber.App, config runtimeConfig, handler *api.Handler) {
+	// keyGen resolves the real client IP for every limiter so a spoofed
+	// X-Forwarded-For prefix cannot mint fresh per-IP buckets. See
+	// rateLimitKeyGenerator for the trust-boundary derivation.
+	keyGen := rateLimitKeyGenerator(config.Proxy)
+	app.Use(securityHeadersMiddleware(config.HSTSEnabled))
+	app.Use(recover.New())
+	app.Use(newRequestLogger(nil))
+	app.Use(compress.New())
+	// Ahead of every limiter and CSRF, behind only app-wide Use middleware: both
+	// must key on the verb a form's _method makes the router run. See
+	// api.MethodOverride for why nothing route-specific may precede it.
+	app.Use(api.MethodOverride(handler))
+	// The per-IP logout row refuses BEFORE the handler, so every request it
+	// counts could keep a session alive. It counts only answers below 400: a
+	// neighbour behind the same address (NAT) spending it with unauthenticated
+	// or token-less DELETEs would otherwise hold every other owner's API
+	// sign-out refused until the window ends. Successful logouts still spend
+	// it, and each account's own budget behind it bounds them per owner.
+	app.Use(limiter.New(limiter.Config{
+		Next:               rateLimitOnlyFor(fiber.MethodDelete, "/api/v1/sessions/current"),
+		Max:                config.RateLimits.LogoutMax,
+		Expiration:         config.RateLimits.LogoutWindow,
+		SkipFailedRequests: true,
+		KeyGenerator:       keyGen,
+		LimitReached: newAuthRateLimitHandler(handler, authRateLimitConfig{
+			ErrorCode: "too_many_logout_attempts",
+		}),
+	}))
+	app.Use(limiter.New(limiter.Config{
+		Next:         rateLimitOnlyFor(fiber.MethodPost, "/api/v1/sessions"),
+		Max:          config.RateLimits.LoginMax,
+		Expiration:   config.RateLimits.LoginWindow,
+		KeyGenerator: keyGen,
+		LimitReached: newAuthRateLimitHandler(handler, authRateLimitConfig{
+			ErrorCode: "too_many_login_attempts",
+		}),
+	}))
+	app.Use(limiter.New(limiter.Config{
+		Next:         rateLimitOnlyFor(fiber.MethodPost, "/api/v1/users"),
+		Max:          config.RateLimits.RegisterMax,
+		Expiration:   config.RateLimits.RegisterWindow,
+		KeyGenerator: keyGen,
+		LimitReached: newAuthRateLimitHandler(handler, authRateLimitConfig{
+			ErrorCode: "too_many_register_attempts",
+		}),
+	}))
+	app.Use(limiter.New(limiter.Config{
+		Next:         rateLimitOnlyFor(fiber.MethodPost, "/api/v1/password-resets"),
+		Max:          config.RateLimits.ForgotPasswordMax,
+		Expiration:   config.RateLimits.ForgotPasswordWindow,
+		KeyGenerator: keyGen,
+		LimitReached: newAuthRateLimitHandler(handler, authRateLimitConfig{
+			ErrorCode: "too_many_forgot_password_attempts",
+		}),
+	}))
+	// WEB-70: the 2FA login challenge and the password-reset redeem each verify
+	// a credential and used to draw on the /api catch-all alone (300/min) —
+	// wide enough for a TOTP challenge hammered across many accounts behind one
+	// address, or a redeem probing reset tokens with no service-level attempt
+	// budget behind it at all (bcrypt on the new password runs only after
+	// ResolveUserByResetToken accepts the token; the challenge pays no bcrypt).
+	// The ceiling bounds that guessing directly. Same credential ceiling and
+	// per-minute rate as login/register/forgot-password above, and registered
+	// before the /api catch-all below for the same reason those three are:
+	// mounted after it, the wider catch-all budget would refuse first on every
+	// request past its own count and this row would never be the one answering.
+	app.Use(limiter.New(limiter.Config{
+		Next:         rateLimitOnlyFor(fiber.MethodPost, "/api/v1/sessions/2fa-challenge"),
+		Max:          config.RateLimits.TOTPChallengeMax,
+		Expiration:   config.RateLimits.TOTPChallengeWindow,
+		KeyGenerator: keyGen,
+		LimitReached: newAuthRateLimitHandler(handler, authRateLimitConfig{
+			ErrorCode: "too_many_totp_challenge_attempts",
+		}),
+	}))
+	app.Use(limiter.New(limiter.Config{
+		Next:         rateLimitOnlyFor(fiber.MethodPost, "/api/v1/password-resets/redeem"),
+		Max:          config.RateLimits.PasswordResetRedeemMax,
+		Expiration:   config.RateLimits.PasswordResetRedeemWindow,
+		KeyGenerator: keyGen,
+		LimitReached: newAuthRateLimitHandler(handler, authRateLimitConfig{
+			ErrorCode: "too_many_password_reset_redeem_attempts",
+		}),
+	}))
+	app.Use("/auth/oidc", limiter.New(limiter.Config{
+		Max:          config.RateLimits.LoginMax,
+		Expiration:   config.RateLimits.LoginWindow,
+		KeyGenerator: keyGen,
+		LimitReached: newAuthRateLimitHandler(handler, authRateLimitConfig{
+			ErrorCode: "too_many_sso_attempts",
+		}),
+	}))
+	// POST /lang is the one unauthenticated route outside /api that reads a
+	// request body, so the /api budget above does not reach it. CSRF keeps a
+	// browser-origin attacker out, but it is not a volume control, and a body
+	// reader on an unauthenticated path should not be the single surface in the
+	// app with no cap at all. It costs a cookie write, so it takes the ordinary
+	// API budget rather than a knob of its own.
+	app.Use(limiter.New(limiter.Config{
+		Next:         rateLimitOnlyFor(fiber.MethodPost, api.LanguageSwitchPath),
+		Max:          config.RateLimits.APIMax,
+		Expiration:   config.RateLimits.APIWindow,
+		KeyGenerator: keyGen,
+		LimitReached: newAPIRateLimitHandler(handler),
+	}))
+	app.Use("/api", limiter.New(limiter.Config{
+		Max:          config.RateLimits.APIMax,
+		Expiration:   config.RateLimits.APIWindow,
+		KeyGenerator: keyGen,
+		LimitReached: newAPIRateLimitHandler(handler),
+	}))
+	// Per-IP limiter for the cookieless calendar-feed endpoint. It is not under
+	// /api, so the /api limiter does not cover it; a public, tokened polling
+	// surface must be independently capped so a leaked/guessed URL cannot be
+	// hammered. Reuses the same spoof-proof key generator, but NOT the API
+	// budget: this is the only cap on the surface, and since migration 032 moved
+	// verification to a keyed MAC it bounds request count plus the residual
+	// bcrypt of a pre-032 row. Keep it small — a calendar client polls once per
+	// refresh interval, not hundreds of times a minute.
+	//
+	// app.Use is prefix-matched and method-agnostic, so mounting it on the bare
+	// prefix alone would also spend this small budget on a bare "/calendar/feed",
+	// a trailing slash, a nested path segment, or a POST — none of which reach
+	// ServeCalendarFeed's verification at all, so none of them are what this
+	// budget exists to bound. Next scopes it to api.IsCalendarFeedRequest, the
+	// same predicate the CSRF and language skips below key on, so the three can
+	// never disagree about which requests are "the feed".
+	app.Use(api.CalendarFeedRateLimitPrefix, limiter.New(limiter.Config{
+		Next:         func(c fiber.Ctx) bool { return !api.IsCalendarFeedRequest(c.Method(), c.Path()) },
+		Max:          config.RateLimits.CalendarFeedMax,
+		Expiration:   config.RateLimits.CalendarFeedWindow,
+		KeyGenerator: keyGen,
+		LimitReached: newCalendarFeedRateLimitHandler(handler),
+	}))
+	// WEB-14 SEC-H5: GET /calendar builds the month grid, sized independently of
+	// the request by the clamp and iteration cap in internal/services
+	// (CalendarMaximumNavigableMonth, maxProjectedCyclesInGrid) — but it is an
+	// authenticated page outside /api, so the APIMax limiter above never
+	// reaches it, and it had no cap of its own at all. Keyed the same as every
+	// other authenticated-session limiter (keyGen). rateLimitOnlyFor keeps this
+	// scoped to exactly GET (and its HEAD twin) /calendar, the same reasoning POST /lang's mount
+	// above documents — /calendar/day/:date shares the prefix but not the
+	// grid-building cost this budget exists to bound, and must not spend it.
+	app.Use(limiter.New(limiter.Config{
+		Next:         rateLimitOnlyFor(fiber.MethodGet, "/calendar"),
+		Max:          config.RateLimits.CalendarMax,
+		Expiration:   config.RateLimits.CalendarWindow,
+		KeyGenerator: keyGen,
+		LimitReached: newCalendarPageRateLimitHandler(handler),
+	}))
+	app.Use(handler.LanguageMiddleware)
+	app.Use(csrf.New(csrfMiddlewareConfig(config.CookieSecure, handler)))
+}
+
+const requestLoggerFormat = "${time} | ${status} | ${latency} | ${method} | ${request_path} | ${safe_error}\n"
+
+func newRequestLogger(output io.Writer) fiber.Handler {
+	config := logger.Config{
+		Format: requestLoggerFormat,
+		CustomTags: map[string]logger.LogFunc{
+			"request_path": func(buffer logger.Buffer, c fiber.Ctx, data *logger.Data, extraParam string) (int, error) {
+				return buffer.WriteString(api.SafeRequestLogPath(c))
+			},
+			"safe_error": func(buffer logger.Buffer, c fiber.Ctx, data *logger.Data, extraParam string) (int, error) {
+				return buffer.WriteString(api.SafeLogError(data.ChainErr))
+			},
+		},
+	}
+	if output != nil {
+		// Fiber v3 renamed logger.Config.Output to Stream (still an io.Writer).
+		config.Stream = output
+	}
+	return logger.New(config)
+}
+
+func securityHeadersMiddleware(enableStrictTransportSecurity bool) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		setSecurityHeaders(c, enableStrictTransportSecurity)
+		return c.Next()
+	}
+}
+
+func setSecurityHeaders(c fiber.Ctx, enableStrictTransportSecurity bool) {
+	c.Set(headerXContentTypeOptions, xContentTypeOptionsNoSniff)
+	c.Set(headerReferrerPolicy, referrerPolicyStrictOrigin)
+	c.Set(headerPermissionsPolicy, permissionsPolicyDefault)
+	c.Set(headerCrossOriginOpenerPolicy, crossOriginOpenerPolicyDefault)
+	c.Set(headerXFrameOptions, xFrameOptionsDeny)
+	c.Set(headerContentSecurityPolicy, contentSecurityPolicyDefault)
+	if enableStrictTransportSecurity {
+		c.Set(headerStrictTransportSecurity, strictTransportSecurityDefault)
+	}
+	if !strings.HasPrefix(c.Path(), "/static") {
+		c.Set("Cache-Control", "no-store")
+	}
+}
+
+func csrfMiddlewareConfig(cookieSecure bool, handler *api.Handler) csrf.Config {
+	return csrf.Config{
+		// Two unrelated skips share this predicate. The OIDC callback clause is
+		// the sole exemption from CSRF VALIDATION: a mutating POST route the
+		// middleware would otherwise reject for carrying no token, protected
+		// instead by the sealed one-time state cookie (see
+		// csrf_exemption_guard_test.go, which walks every mutating route and
+		// expects exactly this one).
+		//
+		// The calendar-feed clause validates nothing to begin with: GET and HEAD
+		// are safe methods, and fiber's csrf.New only ever reaches its
+		// validation arm for the unsafe ones. What it skips is the SAFE-METHOD
+		// arm's own side effect — on every GET or HEAD without a matching
+		// cookie, csrf.New mints a fresh token and unconditionally sets it,
+		// calendar clients included, which is the Set-Cookie the cookieless
+		// feed's own contract forbids on every outcome
+		// (docs/SECURITY_INVARIANTS.md → Calendar feed subscription). So this
+		// is not a second validation exemption, and csrfGuardExpectedExemptions
+		// in csrf_exemption_guard_test.go stays a single mutating route. See
+		// api.IsCalendarFeedRequest's own godoc for why a mutating verb, or a
+		// neighbour that merely shares the prefix's characters, never reaches
+		// this skip.
+		Next: func(c fiber.Ctx) bool {
+			if c.Method() == fiber.MethodPost && c.Path() == security.OIDCCallbackPath {
+				return true
+			}
+			// A bearer-key request for a key-reachable route holds no ambient
+			// credential for a forged request to ride. See api.IsAPIKeyRequest.
+			if api.IsAPIKeyRequest(c) {
+				return true
+			}
+			return api.IsCalendarFeedRequest(c.Method(), c.Path())
+		},
+		// Fiber v3 removed KeyLookup and ContextKey: the token source is now a
+		// typed extractors.Extractor (see api.CSRFTokenExtractor, form-then-
+		// header) and the token is read back via csrf.TokenFromContext.
+		CookieName:     "ovumcy_csrf",
+		CookieSameSite: "Lax",
+		CookieHTTPOnly: true,
+		CookieSecure:   cookieSecure,
+		// Behavior-preserving pin: Fiber v2 used Expiration=1h; v3 renamed this
+		// to IdleTimeout and defaults it to 30m. Pin 1h so the token lifetime
+		// (and thus form/session validity window) is unchanged by the upgrade.
+		IdleTimeout: time.Hour,
+		Extractor:   api.CSRFTokenExtractor(),
+		ErrorHandler: func(c fiber.Ctx, err error) error {
+			handler.LogSecurityEvent(c, "csrf", "denied", api.SecurityEventField{
+				Key:   "reason",
+				Value: api.CSRFFailureReason(err),
+			})
+			return api.ErrCSRFRefused
+		},
+	}
+}

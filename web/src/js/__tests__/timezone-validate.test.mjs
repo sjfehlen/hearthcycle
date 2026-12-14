@@ -1,0 +1,125 @@
+// HIGH gap #3 from the JS coverage audit: timezone-bootstrap.js validates
+// the value reported by `Intl.DateTimeFormat().resolvedOptions().timeZone`
+// before persisting it to the `ovumcy_tz` cookie. The validation is two
+// rules:
+//   - length must be ≤ 128 chars;
+//   - characters must match /^[A-Za-z0-9_+/-]+$/.
+// A regression that loosens either rule would let malformed or attacker-
+// controlled timezone strings flow into the cookie, which the server then
+// hands to `time.LoadLocation` and uses for every range-bounded query.
+//
+// `isSafeClientTimezone` is closure-scoped in the bootstrap IIFE so it
+// cannot be imported directly. The test exercises the validator via its
+// only observable side effect: a valid timezone produces a Set-Cookie
+// entry on `document.cookie`; an invalid timezone leaves the cookie jar
+// untouched.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readTimezoneBootstrap, loadDOMWithScript } from "./_helpers.mjs";
+
+const BOOTSTRAP = readTimezoneBootstrap();
+
+function buildMockIntl(timezone) {
+  // Minimal Intl.DateTimeFormat mock that returns the supplied timezone
+  // through resolvedOptions().timeZone. The bootstrap reads only that
+  // property, so the rest of the API surface can be stubbed out.
+  return {
+    DateTimeFormat: function () {
+      return {
+        resolvedOptions() {
+          return { timeZone: timezone };
+        },
+      };
+    },
+  };
+}
+
+async function runBootstrapWithTimezone(timezone) {
+  return loadDOMWithScript(BOOTSTRAP, {
+    beforeRun(window) {
+      // The bootstrap reads Intl.DateTimeFormat at IIFE invocation, so the
+      // mock has to be in place before the script evaluates.
+      Object.defineProperty(window, "Intl", { value: buildMockIntl(timezone), configurable: true, writable: true });
+    },
+  });
+}
+
+const VALID_TIMEZONES = [
+  "Europe/Moscow",
+  "America/Los_Angeles",
+  "UTC",
+  "Etc/GMT+5",
+  "Etc/GMT-12",
+  "A_B+C/D-E0123",
+];
+
+for (const tz of VALID_TIMEZONES) {
+  test(`accepts ${JSON.stringify(tz)} and writes the cookie`, async () => {
+    const dom = await runBootstrapWithTimezone(tz);
+    try {
+      assert.ok(
+        dom.window.document.cookie.includes(`ovumcy_tz=${tz}`),
+        `cookie jar should contain ovumcy_tz=${tz}; got ${JSON.stringify(dom.window.document.cookie)}`
+      );
+    } finally {
+      dom.window.close();
+    }
+  });
+}
+
+const INVALID_TIMEZONES = [
+  ["", "empty string"],
+  ["   ", "whitespace only"],
+  ["<script>alert(1)</script>", "html-tag payload"],
+  ["Europe/Moscow; evil=1", "attempted cookie-attribute injection"],
+  ["Europe/Moscow\nSet-Cookie: evil=1", "newline injection (header splitting)"],
+  ["Europe/Москва", "non-ASCII letters"],
+  ["A".repeat(129), "129-char string (one over the limit)"],
+  ["America/Los Angeles", "embedded space"],
+  ["America\u0000/Los_Angeles", "embedded NUL byte (invalid character)"],
+];
+
+for (const [tz, description] of INVALID_TIMEZONES) {
+  test(`rejects ${description} and leaves the cookie untouched`, async () => {
+    const dom = await runBootstrapWithTimezone(tz);
+    try {
+      assert.equal(
+        dom.window.document.cookie,
+        "",
+        `cookie jar must remain empty for an invalid timezone (${description}); got: ${JSON.stringify(dom.window.document.cookie)}`
+      );
+      assert.equal(
+        dom.window.__ovumcyTimezone,
+        undefined,
+        "window.__ovumcyTimezone must not be set when the timezone fails validation"
+      );
+    } finally {
+      dom.window.close();
+    }
+  });
+}
+
+test("survives an Intl that throws (e.g. missing timezone database)", async () => {
+  const dom = await loadDOMWithScript(BOOTSTRAP, {
+    beforeRun(window) {
+      Object.defineProperty(window, "Intl", {
+        value: {
+          DateTimeFormat: function () {
+            throw new Error("simulated missing Intl backend");
+          },
+        },
+        configurable: true,
+        writable: true,
+      });
+    },
+  });
+  try {
+    // The bootstrap wraps detection in try/catch, so a throwing Intl must
+    // never crash page load or set a cookie.
+    assert.equal(dom.window.document.cookie, "");
+    assert.equal(dom.window.__ovumcyTimezone, undefined);
+  } finally {
+    dom.window.close();
+  }
+});

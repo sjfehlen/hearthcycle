@@ -1,0 +1,116 @@
+{{define "settings_danger_zone_section_content"}}
+  <details id="settings-danger-zone" class="card card-danger-strong settings-section p-4 sm:p-5 settings-danger-zone" data-settings-section open>
+    <summary class="settings-section-summary">
+      <h2 class="journal-subtitle danger-title"><span aria-hidden="true">{{template "icon" "alert"}}</span> {{t .Messages "settings.danger_zone.title"}}</h2>
+    </summary>
+    <p class="journal-muted mt-1 text-sm">{{t .Messages "settings.danger_zone.subtitle"}}</p>
+
+    {{if eq .CurrentUser.Role "owner"}}
+    {{if .CurrentUser.LocalAuthEnabled}}
+    <div class="card-quiet card-danger-soft mt-3 space-y-3">
+      <div>
+        <h3 class="field-label field-label-lg">{{t .Messages "settings.clear_data.title"}}</h3>
+        <p class="journal-muted mt-1 text-sm">{{t .Messages "settings.clear_data.subtitle"}}</p>
+      </div>
+
+      <form
+        action="/api/v1/users/current/data-wipe"
+        method="post"
+        class="space-y-4"
+        data-clear-data-verify-form
+        data-clear-data-status-target="#settings-clear-data-status"
+        data-clear-data-validate-action="/api/v1/users/current/data-wipe/validate"
+        data-clear-data-confirm-message="{{t .Messages "settings.confirm_clear_data"}}"
+        data-clear-data-confirm-accept="{{t .Messages "settings.clear_data.confirm_accept"}}"
+        data-clear-data-invalid-password="{{t .Messages "settings.error.invalid_password"}}"
+        data-clear-data-request-failed="{{t .Messages "common.error.request_failed"}}">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        {{template "password_username_context_field" (dict "Value" .CurrentUser.Email)}}
+        {{/* Re-authentication is one field and one button, so they sit on one
+             row rather than stacking three blocks deep. */}}
+        <div class="settings-form-actions">
+          <div class="min-w-0 flex-1 space-y-1 sm:max-w-xs">
+            {{template "password_toggle_field" (dict
+              "Messages" .Messages
+              "LabelKey" "settings.delete_account.password"
+              "FieldID" "settings-clear-data-password"
+              "FieldName" "password"
+              "Autocomplete" "current-password"
+              "Required" true)}}
+          </div>
+          <button type="submit" class="btn-secondary">{{t .Messages "settings.clear_data.submit"}}</button>
+        </div>
+        <div id="settings-clear-data-status" class="save-status text-sm" aria-live="polite"></div>
+      </form>
+    </div>
+    {{else}}
+    <div class="card-quiet card-danger-soft mt-3 space-y-3" data-clear-data-stepup>
+      <div>
+        <h3 class="field-label field-label-lg">{{t .Messages "settings.clear_data.title"}}</h3>
+        <p class="journal-muted mt-1 text-sm">{{t .Messages "settings.clear_data.stepup_hint"}}</p>
+      </div>
+      <form
+        action="/api/v1/users/current/data-wipe/step-up"
+        method="post"
+        class="space-y-4"
+        data-confirm="{{t .Messages "settings.confirm_clear_data"}}"
+        data-confirm-accept="{{t .Messages "settings.clear_data.confirm_accept"}}">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn-secondary">{{t .Messages "settings.clear_data.stepup_submit"}}</button>
+      </form>
+    </div>
+    {{end}}
+    {{end}}
+
+    {{if .CurrentUser.LocalAuthEnabled}}
+    <div class="card-quiet card-danger-soft mt-3 space-y-3">
+      <div>
+        <h3 class="field-label field-label-lg">{{t .Messages "settings.delete_account.title"}}</h3>
+      </div>
+      <form
+        action="/api/v1/users/current"
+        method="post"
+        hx-delete="/api/v1/users/current"
+        hx-target="#delete-account-feedback"
+        hx-swap="innerHTML"
+        hx-confirm="{{t .Messages "settings.confirm_delete_account"}}"
+        data-confirm-accept="{{t .Messages "settings.delete_account.submit"}}"
+        class="space-y-4">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="_method" value="DELETE">
+        {{template "password_username_context_field" (dict "Value" .CurrentUser.Email)}}
+
+        <div class="settings-form-actions">
+          <div class="min-w-0 flex-1 space-y-1 sm:max-w-xs">
+            {{template "password_toggle_field" (dict
+              "Messages" .Messages
+              "LabelKey" "settings.delete_account.password"
+              "FieldID" "settings-delete-password"
+              "FieldName" "password"
+              "Autocomplete" "current-password"
+              "Required" true)}}
+          </div>
+          <button type="submit" class="btn-danger">{{t .Messages "settings.delete_account.submit"}}</button>
+        </div>
+        <div id="delete-account-feedback" class="save-status text-sm" aria-live="polite"></div>
+      </form>
+    </div>
+    {{else}}
+    <div class="card-quiet card-danger-soft mt-3 space-y-3" data-delete-account-stepup>
+      <div>
+        <h3 class="field-label field-label-lg">{{t .Messages "settings.delete_account.title"}}</h3>
+        <p class="journal-muted mt-1 text-sm">{{t .Messages "settings.delete_account.stepup_hint"}}</p>
+      </div>
+      <form
+        action="/api/v1/users/current/deletion/step-up"
+        method="post"
+        class="space-y-4"
+        data-confirm="{{t .Messages "settings.confirm_delete_account"}}"
+        data-confirm-accept="{{t .Messages "settings.delete_account.stepup_submit"}}">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn-danger">{{t .Messages "settings.delete_account.stepup_submit"}}</button>
+      </form>
+    </div>
+    {{end}}
+  </details>
+{{end}}

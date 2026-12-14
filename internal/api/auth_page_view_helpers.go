@@ -1,0 +1,74 @@
+package api
+
+import (
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/sjfehlen/hearthcycle/internal/services"
+)
+
+func buildLoginPageData(messages map[string]string, flash FlashPayload, needsSetup bool, registrationOpen bool, oidcEnabled bool, localPublicAuthEnabled bool) fiber.Map {
+	errorSource := services.ResolveAuthErrorSource(flash.AuthError)
+	return fiber.Map{
+		"Title":                  localizedPageTitle(messages, "meta.title.login", "HearthCycle | Login"),
+		"ErrorKey":               services.AuthErrorTranslationKey(errorSource),
+		"Email":                  "",
+		"IsFirstLaunch":          needsSetup,
+		"RegistrationOpen":       registrationOpen,
+		"OIDCEnabled":            oidcEnabled,
+		"LocalPublicAuthEnabled": localPublicAuthEnabled,
+	}
+}
+
+func buildRegisterPageData(messages map[string]string, flash FlashPayload, needsSetup bool, registrationOpen bool) fiber.Map {
+	errorSource := services.ResolveAuthErrorSource(flash.AuthError)
+	if !registrationOpen && errorSource == "" {
+		errorSource = "registration disabled"
+	}
+	return fiber.Map{
+		"Title":            localizedPageTitle(messages, "meta.title.register", "HearthCycle | Sign Up"),
+		"ErrorKey":         services.AuthErrorTranslationKey(errorSource),
+		"Email":            "",
+		"IsFirstLaunch":    needsSetup,
+		"RegistrationOpen": registrationOpen,
+	}
+}
+
+func buildForgotPasswordPageData(messages map[string]string, flash FlashPayload) fiber.Map {
+	errorSource := services.ResolveAuthErrorSource(flash.AuthError)
+	email := services.ResolveAuthPageEmail(flash.ForgotEmail)
+	return fiber.Map{
+		"Title":                localizedPageTitle(messages, "meta.title.forgot_password", "HearthCycle | Password Recovery"),
+		"ErrorKey":             services.AuthErrorTranslationKey(errorSource),
+		"Email":                email,
+		"ShowRecoveryCodeStep": email != "",
+	}
+}
+
+func (handler *Handler) buildResetPasswordPageData(c fiber.Ctx, messages map[string]string, flash FlashPayload) fiber.Map {
+	token := handler.readResetPasswordCookie(c)
+	invalidToken := false
+	forcedReset := false
+	if token != "" {
+		// A single parse decides both the copy this page shows and whether the
+		// token is even worth showing a form for — the SIGNED purpose, not the
+		// cookie bool the display used to trust (PRIV-4). Any purpose other
+		// than recovery renders the forced-reset copy; an unparsable token is
+		// invalid regardless of what it claims to be.
+		claims, err := services.ParsePasswordResetToken(handler.secretKey, token, time.Now())
+		if err != nil {
+			invalidToken = true
+			handler.clearResetPasswordCookie(c)
+		} else {
+			forcedReset = claims.Purpose != services.PasswordResetTokenPurposeRecovery
+		}
+	}
+
+	errorSource := services.ResolveAuthErrorSource(flash.AuthError)
+	return fiber.Map{
+		"Title":        localizedPageTitle(messages, "meta.title.reset_password", "HearthCycle | Reset Password"),
+		"InvalidToken": invalidToken,
+		"ForcedReset":  forcedReset,
+		"ErrorKey":     services.AuthErrorTranslationKey(errorSource),
+	}
+}

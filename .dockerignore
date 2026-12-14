@@ -1,0 +1,61 @@
+.git
+.github
+.local
+
+# The same operator-created class .gitignore covers: the secret key and CA
+# bundle docker-compose.yml has the operator place beside this file, private
+# keys and keystores, and the backup dumps and archives of the backup contract
+# in docs/self-hosted.md. The Dockerfile copies an explicit list and would not
+# reach them anyway, so this keeps them out of the context sent to the daemon
+# rather than out of a layer. `*.sql` is absent on purpose: migrations/ is
+# copied into the build.
+secrets/
+certs/
+backups/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+.env
+.env.*
+!.env.example
+
+data/
+node_modules/
+.bin/
+e2e/
+docs/
+test-results/
+playwright-report/
+
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.out
+coverage.*
+profile.cov
+
+# Test code must stay in the public repo but never ship in the runtime image.
+# The build runs only `go build`, which ignores these; CI tests from a repo
+# checkout, not the Docker context. Runtime assets (templates, i18n locales,
+# web/static) are embedded into the binary via go:embed, which matches only the
+# asset globs and never *_test.go — this exclusion keeps test sources out of the
+# build context as defense in depth.
+**/*_test.go
+**/testdata/
+.mutation/
+
+.idea/
+.vscode/
+
+.tmp*/
+
+web/src/
+scripts/
+package.json
+package-lock.json
+eslint.config.mjs
+playwright.config.ts

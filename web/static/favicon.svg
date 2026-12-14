@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="64" height="64" role="img" aria-labelledby="hcFavTitle hcFavDesc">
+  <title id="hcFavTitle">HearthCycle</title>
+  <desc id="hcFavDesc">HearthCycle icon.</desc>
+  <circle cx="256" cy="256" r="196" fill="none" stroke="#1B8FA3" stroke-width="34"
+    stroke-linecap="round" stroke-dasharray="964.7 1231.5" transform="rotate(84.0 256 256)"/>
+  <path d="M492.0,268.7 L447.2,312.3 L412.4,260.4 Z" fill="#1B8FA3" stroke="#1B8FA3" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M240,104 C292,170 338,226 338,286 A98,98 0 1 1 142,286 C142,226 188,170 240,104 Z" fill="#E8474F"/>
+  <path d="M184,286 Q186,330 218,350" fill="none" stroke="#fff" stroke-opacity="0.45" stroke-width="22" stroke-linecap="round"/>
+  <circle cx="392" cy="392" r="78" fill="#22A4BA"/>
+  <path d="M352,392 L380,420 L430,368" fill="none" stroke="#fff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

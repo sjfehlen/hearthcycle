@@ -1,0 +1,1851 @@
+  function dashboardAutosaveIndicator(form) {
+    if (!form || !form.querySelector) {
+      return null;
+    }
+    return form.querySelector("[data-dashboard-autosave-indicator]");
+  }
+
+  function dashboardAutosaveMessage(form, key, fallback) {
+    if (!form || !form.getAttribute) {
+      return fallback || "";
+    }
+    return String(form.getAttribute("data-autosave-" + key) || fallback || "");
+  }
+
+  // The journal has no save button, so this row is the whole report on the
+  // save. Idle says nothing at all — a standing "auto-save is ready" line is
+  // noise — and the error state speaks through the neutral retry notice in the
+  // save-status region rather than adding a second, terser voice beside it.
+  function dashboardIndicatorMessageNode(indicator) {
+    var node = indicator.querySelector(".dashboard-autosave-message");
+    if (node) {
+      return node;
+    }
+    node = document.createElement("span");
+    node.className = "dashboard-autosave-message";
+    indicator.insertBefore(node, indicator.firstChild);
+    return node;
+  }
+
+  function setDashboardAutosaveIndicator(form, key) {
+    var indicator = dashboardAutosaveIndicator(form);
+    if (!indicator) {
+      return;
+    }
+
+    indicator.setAttribute("data-autosave-state", key);
+    dashboardIndicatorMessageNode(indicator).textContent =
+      key === "idle" || key === "error" ? "" : dashboardAutosaveMessage(form, key, "");
+    syncDashboardUndoControl(form, indicator);
+  }
+
+  // Depth one, in memory only: the snapshot lives on the form node and dies
+  // with the page. A day entry is health data — it is never written to
+  // localStorage, sessionStorage or any other client store, here or anywhere
+  // else in this bundle.
+  //
+  // The control is created once and left alone. Rebuilding the row on every
+  // state change tore it out from under the pointer: clicking Undo blurs
+  // whatever field was being typed in, the browser's own change event marks the
+  // form dirty, and the row would re-render — so the click landed on a node
+  // that no longer existed and the undo never ran (measured in the browser).
+  function syncDashboardUndoControl(form, indicator) {
+    var existing = indicator.querySelector("[data-dashboard-autosave-undo]");
+    var label = String(form.getAttribute("data-autosave-undo") || "").trim();
+    var button;
+
+    if (!label || !form.__ovumcyAutosaveUndo) {
+      if (existing) {
+        existing.remove();
+      }
+      return;
+    }
+    if (existing) {
+      return;
+    }
+
+    button = document.createElement("button");
+    // The indicator sits inside the form: a default-type button here would
+    // submit it.
+    button.type = "button";
+    button.className = "autosave-undo-button";
+    button.setAttribute("data-dashboard-autosave-undo", "true");
+    // Text, not a glyph: the control names itself for screen readers and for
+    // keyboard users who reach it by tabbing.
+    button.textContent = label;
+    indicator.appendChild(button);
+  }
+
+  function dashboardFormEntries(form) {
+    var entries = [];
+    if (!form || typeof window.FormData !== "function") {
+      return entries;
+    }
+    new window.FormData(form).forEach(function (value, name) {
+      if (name === "csrf_token") {
+        return;
+      }
+      entries.push([name, String(value)]);
+    });
+    return entries;
+  }
+
+  function dashboardFormState(form, empty) {
+    return { entries: dashboardFormEntries(form), empty: !!empty };
+  }
+
+  function dashboardStateKey(state) {
+    return state ? JSON.stringify(state.entries) : "";
+  }
+
+  function captureDashboardPersistedState(form) {
+    if (!form || form.__ovumcyPersistedState) {
+      return;
+    }
+    // What the server rendered is, by definition, what the server holds.
+    form.__ovumcyPersistedState = dashboardFormState(form, dashboardRenderIsEmpty(form));
+  }
+
+  // A day with no saved entry can still render its period ticked from the
+  // stored onboarding start; that day is not empty, so undoing back to it must
+  // never DELETE the day: a delete withdraws the stored start.
+  function dashboardRenderIsEmpty(form) {
+    return (
+      form.getAttribute("data-today-entry-exists") !== "true" &&
+      form.getAttribute("data-today-period-from-stored-start") !== "true"
+    );
+  }
+
+  function syncRestoredPregnancyTestFields(form) {
+    var fields = form.querySelectorAll("[data-pregnancy-test]");
+    var checked;
+
+    for (var index = 0; index < fields.length; index++) {
+      checked = fields[index].querySelector("input[name='pregnancy_test']:checked");
+      syncPregnancyTestField(fields[index], !!checked && checked.value !== "none");
+    }
+  }
+
+  function restoreDashboardFormState(form, entries) {
+    var selected = {};
+    var index;
+    var control;
+    var values;
+    var root;
+
+    for (index = 0; index < entries.length; index++) {
+      values = selected[entries[index][0]] || [];
+      values.push(entries[index][1]);
+      selected[entries[index][0]] = values;
+    }
+
+    for (index = 0; index < form.elements.length; index++) {
+      control = form.elements[index];
+      if (!control.name || control.name === "csrf_token" || control.type === "hidden") {
+        continue;
+      }
+
+      values = selected[control.name] || [];
+      if (control.type === "checkbox" || control.type === "radio") {
+        control.checked = values.indexOf(control.value) !== -1;
+        continue;
+      }
+      control.value = values.length > 0 ? values[0] : "";
+    }
+
+    // Restoring a radio does not fire change, so the pregnancy-test field's own
+    // wording and Remove button would keep describing the value that was just
+    // undone. Re-derive each from the radio that is checked now.
+    syncRestoredPregnancyTestFields(form);
+
+    root = typeof form.closest === "function" ? form.closest("[data-dashboard-editor]") : null;
+    root = root || form;
+    bindBinaryToggles(root);
+    bindDashboardNotesCounters(root);
+    syncPeriodToggleState(root);
+    syncNoteDisclosure(root);
+  }
+
+  function clearDashboardAutosaveTimers(form) {
+    if (!form) {
+      return;
+    }
+    if (form.__ovumcyAutosaveTimer) {
+      window.clearTimeout(form.__ovumcyAutosaveTimer);
+      form.__ovumcyAutosaveTimer = 0;
+    }
+    if (form.__ovumcyAutosaveResetTimer) {
+      window.clearTimeout(form.__ovumcyAutosaveResetTimer);
+      form.__ovumcyAutosaveResetTimer = 0;
+    }
+  }
+
+  function scheduleDashboardAutosaveIdleReset(form) {
+    if (!form) {
+      return;
+    }
+    if (form.__ovumcyAutosaveResetTimer) {
+      window.clearTimeout(form.__ovumcyAutosaveResetTimer);
+    }
+    form.__ovumcyAutosaveResetTimer = window.setTimeout(function () {
+      setDashboardAutosaveIndicator(form, "idle");
+      form.__ovumcyAutosaveResetTimer = 0;
+    }, 2200);
+  }
+
+  function notifyAutosaveNotice(response) {
+    var notice;
+    if (!response || typeof response.headers.get !== "function" || typeof window.showToast !== "function") {
+      return;
+    }
+    notice = typeof window.__ovumcyDecodeResponseNoticeHeader === "function"
+      ? window.__ovumcyDecodeResponseNoticeHeader(response.headers.get("X-Ovumcy-Notice"))
+      : String(response.headers.get("X-Ovumcy-Notice") || "").trim();
+    if (!notice) {
+      return;
+    }
+    window.showToast(notice, "error");
+  }
+
+  // A day save answers with the server's own sentence about the day: "Saved.",
+  // the self-care or fertile-window line, or — after a positive pregnancy test
+  // — the prediction pause with its red-flag guidance. The htmx path swaps that
+  // fragment into the status region; the autosave runs on fetch, so it reads
+  // the body itself and shows the sentence in the same region, the way the
+  // calendar editor's swap does. Only the TEXT is adopted: the fragment is
+  // parsed, never assigned as markup, and the node is rebuilt by the shared
+  // dismissible-status helper, so markup in a response renders as characters.
+  // The sentence is the server's; nothing here composes copy. Its kind is the
+  // server's too, read from data-status-kind, never inferred from the words.
+  function parseServerStatusSuccess(responseText) {
+    var doc;
+    var status;
+    var node;
+    if (!responseText || responseText.indexOf("status-ok") === -1 || typeof DOMParser !== "function") {
+      return null;
+    }
+    doc = new DOMParser().parseFromString(responseText, "text/html");
+    status = doc.querySelector(".status-ok");
+    if (!status) {
+      return null;
+    }
+    node = status.querySelector(".toast-message") || status;
+    return {
+      message: String(node.textContent || "").trim(),
+      kind: String(status.getAttribute("data-status-kind") || "")
+    };
+  }
+
+  function renderDashboardSaveFeedback(form, responseText) {
+    var target = form && form.querySelector ? form.querySelector(".save-status") : null;
+    var status = parseServerStatusSuccess(String(responseText || ""));
+    var node;
+    if (!target || !status || !status.message) {
+      return;
+    }
+    // The header refresh this save started may have come back first, refused
+    // because another account holds the session: that notice stays, whichever
+    // of the two answers lands last.
+    if (saveStatusHoldsAccountChange(target)) {
+      return;
+    }
+    // A neutral status only says the day was saved, which the journal's own
+    // indicator has already said; the dashboard does not say it twice. It also
+    // says nothing about the earlier save, so whatever that one left in the
+    // region — the persistent pregnancy-pause sentence included, which no timer
+    // ever clears — is withdrawn: the region reflects the latest save.
+    if (status.kind === "neutral") {
+      withdrawSuccessStatus(target);
+      return;
+    }
+    node = document.createElement("div");
+    node.className = "status-ok";
+    // The rebuilt node keeps a persistent kind, so the shared clear scheduler
+    // leaves the safety sentence up until it is dismissed.
+    if (status.kind === "persistent") {
+      node.setAttribute("data-status-kind", "persistent");
+    }
+    node.textContent = status.message;
+    target.replaceChildren(node);
+    scheduleClearSuccessStatus(target);
+  }
+
+  function readDashboardSaveFeedback(response) {
+    if (!response || typeof response.text !== "function") {
+      return Promise.resolve("");
+    }
+    return response.text().catch(function () {
+      return "";
+    });
+  }
+
+  // A save states only the fields that differ from what the server is known to
+  // hold, each beside that base (dayPatchEntries). unbasedNames are the fields
+  // an own save still on the wire is writing: their base is not known yet.
+  function buildDashboardAutosaveBody(form, unbasedNames) {
+    var entries = [];
+    captureDashboardPersistedState(form);
+    new window.FormData(form).forEach(function (value, name) {
+      entries.push([name, String(value)]);
+    });
+    return new URLSearchParams(dayPatchEntries(entries, form.__ovumcyPersistedState.entries, unbasedNames));
+  }
+
+  function dashboardRequestHeaders(form) {
+    var headers = {
+      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "HX-Request": "true"
+    };
+    var tokenMeta = document.querySelector('meta[name="csrf-token"]');
+    var timezone = currentClientTimezone();
+
+    if (tokenMeta) {
+      headers["X-CSRF-Token"] = tokenMeta.getAttribute("content") || "";
+    }
+    if (timezone) {
+      headers[TIMEZONE_HEADER_NAME] = timezone;
+    }
+    // The account the page was rendered for rides on every request, the
+    // body-less undo DELETE included: the server refuses a day write from a
+    // page rendered for another account, and one that names no account at all.
+    var account = form && form.querySelector ? form.querySelector('input[name="day_form_account"]') : null;
+    if (account) {
+      headers[DAY_FORM_ACCOUNT_HEADER_NAME] = account.value || "";
+    }
+    return headers;
+  }
+
+  function clearDashboardSaveNotice(form) {
+    var target = form && form.querySelector ? form.querySelector(".save-status") : null;
+    var notice = target ? target.querySelector("[data-day-save-failed]") : null;
+    if (notice) {
+      notice.remove();
+    }
+  }
+
+  // A save that did not land is a transport event, not a finding about the
+  // owner's body: it reuses the day editor's neutral notice with its retry, and
+  // it leaves every typed value exactly where it is. Nothing is retried behind
+  // the owner's back — the runner stops until they press retry or type again,
+  // so an unreachable instance is not hammered every two seconds.
+  //
+  // A 403 from the CSRF check is the token this page holds having gone stale (see
+  // refreshCSRFToken): the notice is rendered first, and the token is
+  // re-read behind it so the retry the notice offers carries a valid one.
+  function failDashboardAutosave(form, responseText, status) {
+    var refusal = readServerRefusal(status, responseText);
+    var parsed = refusal.error;
+    var message = parsed ? String(parsed.text || "").trim() : "";
+
+    form.__ovumcyAutosaveFailed = true;
+    setDashboardAutosaveIndicator(form, "error");
+    if (message) {
+      renderDaySaveFailure(form, message, "rejected", parsed.key);
+    } else {
+      renderDaySaveUnreachable(form);
+    }
+    refreshAfterCSRFRefusal(refusal);
+  }
+
+  // Pick the HTTP verb from whichever hx-* attribute the form uses so the
+  // autosave fetch tracks the canonical REST verb declared in the template
+  // (PUT for /api/v1/days/{date} upsert, falling back to POST / action for
+  // legacy or non-HTMX forms).
+  function dashboardAutosaveEndpoint(form) {
+    var hxVerbs = ["hx-put", "hx-patch", "hx-delete", "hx-post"];
+    var endpoint = {
+      method: "POST",
+      url: String(form.getAttribute("action") || "").trim()
+    };
+    var hxValue;
+
+    for (var verbIndex = 0; verbIndex < hxVerbs.length; verbIndex += 1) {
+      hxValue = form.getAttribute(hxVerbs[verbIndex]);
+      if (hxValue) {
+        endpoint.method = hxVerbs[verbIndex].substring(3).toUpperCase();
+        endpoint.url = String(hxValue).trim();
+        break;
+      }
+    }
+    // The form's hx-put is the full write a submit without this script sends;
+    // the script sends only what changed, which is the partial write.
+    if (endpoint.method === "PUT") {
+      endpoint.method = "PATCH";
+    }
+    return endpoint;
+  }
+
+  var dashboardStatusRefreshToken = 0;
+
+  function dashboardStateValue(state, name) {
+    var entries = state ? state.entries : [];
+    for (var index = 0; index < entries.length; index++) {
+      if (entries[index][0] === name) {
+        return entries[index][1];
+      }
+    }
+    return "";
+  }
+
+  // The blocks of the status header that are computed from the saved days, and
+  // so can change when a pregnancy-test result does: a positive result pauses
+  // the predictions (status line, ribbon, banner, warnings, explainer), and
+  // removing it resumes them. Each is addressed by its own hook and replaced on
+  // its own. The goal chip beside them is a live <details> with htmx-driven
+  // forms inside it, and a node cloned out of a fetched page is never
+  // htmx-processed — so nothing around these blocks is ever swapped. None of
+  // them holds a form or an hx-* control (only plain links), so the clones need
+  // no htmx.process() or re-initialisation. Order is the template's order: a
+  // block that appears or disappears is placed after the nearest block before it.
+  // The disclaimer is static and listed only as that anchor.
+  var DASHBOARD_PREGNANCY_ALWAYS_PRESENT = [
+    { selector: "[data-dashboard-cycle-day]", inPlace: false },
+    { selector: "[data-dashboard-status-line]", inPlace: true }
+  ];
+  var DASHBOARD_PREGNANCY_ORDERED = [
+    { selector: "[data-dashboard-cycle-ribbon]", anchorOnly: false },
+    { selector: "[data-dashboard-prediction-explainer]", anchorOnly: false },
+    { selector: "[data-dashboard-reminder-banner]", anchorOnly: false },
+    { selector: "[data-dashboard-cycle-warnings]", anchorOnly: false },
+    { selector: "[data-dashboard-prediction-disclaimer]", anchorOnly: true },
+    { selector: "[data-dashboard-factor-hint]", anchorOnly: false }
+  ];
+
+  function syncDashboardDataAttributes(current, next) {
+    var index;
+    var name;
+
+    for (index = current.attributes.length - 1; index >= 0; index--) {
+      name = current.attributes[index].name;
+      if (name.indexOf("data-") === 0 && !next.hasAttribute(name)) {
+        current.removeAttribute(name);
+      }
+    }
+    for (index = 0; index < next.attributes.length; index++) {
+      name = next.attributes[index].name;
+      if (name.indexOf("data-") === 0) {
+        current.setAttribute(name, next.attributes[index].value);
+      }
+    }
+  }
+
+  // A node taken out of a fetched page arrives with its entrance animation
+  // class: left on, the block would fade in again as if the page had loaded.
+  function importDashboardNode(node) {
+    var clone = document.importNode(node, true);
+    var revealed;
+
+    if (clone.classList) {
+      clone.classList.remove("reveal");
+    }
+    if (typeof clone.querySelectorAll === "function") {
+      revealed = clone.querySelectorAll(".reveal");
+      for (var index = 0; index < revealed.length; index++) {
+        revealed[index].classList.remove("reveal");
+      }
+    }
+    return clone;
+  }
+
+  function dashboardSwappableSelectors() {
+    var selectors = DASHBOARD_PREGNANCY_ALWAYS_PRESENT.map(function (block) {
+      return block.selector;
+    });
+    DASHBOARD_PREGNANCY_ORDERED.forEach(function (block) {
+      if (!block.anchorOnly) {
+        selectors.push(block.selector);
+      }
+    });
+    return selectors;
+  }
+
+  // What the swap is about to replace may hold the keyboard focus (a link in
+  // the warnings block); the replaced node takes focus with it to the body.
+  // Remember which block held it and what the focused element was, by its href
+  // or its data-* hooks, so the equivalent element in the new block can have it.
+  function captureDashboardBlockFocus(header) {
+    var active = document.activeElement;
+    var selectors = dashboardSwappableSelectors();
+    var block;
+    var hooks = [];
+
+    if (!active || active === document.body || !header.contains(active)) {
+      return null;
+    }
+    for (var index = 0; index < selectors.length; index++) {
+      block = header.querySelector(selectors[index]);
+      if (!block || !block.contains(active)) {
+        continue;
+      }
+      if (block !== active) {
+        for (var attrIndex = 0; attrIndex < active.attributes.length; attrIndex++) {
+          if (active.attributes[attrIndex].name.indexOf("data-") === 0) {
+            hooks.push({ name: active.attributes[attrIndex].name, value: active.attributes[attrIndex].value });
+          }
+        }
+      }
+      return {
+        selector: selectors[index],
+        tag: active.tagName,
+        href: block === active ? null : active.getAttribute("href"),
+        hooks: hooks
+      };
+    }
+    return null;
+  }
+
+  // The same href wins across every candidate first; only then a shared hook,
+  // by name AND value, because several links in one block can share a hook
+  // name (data-late-cycle-action) and differ only by what it says.
+  function equivalentDashboardFocusTarget(block, saved) {
+    var candidates = block.querySelectorAll("*");
+    var candidate;
+
+    for (var index = 0; index < candidates.length; index++) {
+      candidate = candidates[index];
+      if (
+        candidate.tagName === saved.tag &&
+        saved.href !== null &&
+        candidate.getAttribute("href") === saved.href
+      ) {
+        return candidate;
+      }
+    }
+    for (var hookPass = 0; hookPass < candidates.length; hookPass++) {
+      candidate = candidates[hookPass];
+      if (candidate.tagName !== saved.tag) {
+        continue;
+      }
+      for (var hookIndex = 0; hookIndex < saved.hooks.length; hookIndex++) {
+        if (candidate.getAttribute(saved.hooks[hookIndex].name) === saved.hooks[hookIndex].value) {
+          return candidate;
+        }
+      }
+    }
+    return null;
+  }
+
+  // Focus follows the owner's place: the same link, or the same hook, in the
+  // new block. With no equivalent, the block itself takes it (tabindex -1 only
+  // here, so it is focusable by script and never a tab stop); a block the
+  // server dropped hands it to the status line, which is always there.
+  function restoreDashboardBlockFocus(header, saved) {
+    var block;
+    var target;
+
+    if (!saved) {
+      return;
+    }
+    block = header.querySelector(saved.selector) || header.querySelector("[data-dashboard-status-line]");
+    if (!block) {
+      return;
+    }
+    target = block.matches(saved.selector) ? equivalentDashboardFocusTarget(block, saved) : null;
+    if (!target) {
+      target = block;
+      if (!block.hasAttribute("tabindex")) {
+        block.setAttribute("tabindex", "-1");
+        block.addEventListener(
+          "blur",
+          function () {
+            block.removeAttribute("tabindex");
+          },
+          { once: true }
+        );
+      }
+    }
+    if (typeof target.focus === "function") {
+      target.focus();
+    }
+  }
+
+  function swapDashboardPregnancyBlocks(header, nextHeader) {
+    var previous = null;
+    var savedFocus = captureDashboardBlockFocus(header);
+
+    syncDashboardDataAttributes(header, nextHeader);
+
+    // The status line is a live region: it keeps its node and takes the new
+    // content, because a region that is itself inserted is not announced.
+    DASHBOARD_PREGNANCY_ALWAYS_PRESENT.forEach(function (block) {
+      var existing = header.querySelector(block.selector);
+      var fresh = nextHeader.querySelector(block.selector);
+      if (!existing || !fresh) {
+        return;
+      }
+      if (!block.inPlace) {
+        existing.replaceWith(importDashboardNode(fresh));
+        return;
+      }
+      syncDashboardDataAttributes(existing, fresh);
+      while (existing.firstChild) {
+        existing.removeChild(existing.firstChild);
+      }
+      for (var child = fresh.firstChild; child; child = child.nextSibling) {
+        existing.appendChild(importDashboardNode(child));
+      }
+    });
+
+    DASHBOARD_PREGNANCY_ORDERED.forEach(function (block) {
+      var existing = header.querySelector(block.selector);
+      var fresh = block.anchorOnly ? null : nextHeader.querySelector(block.selector);
+      var clone;
+
+      if (!block.anchorOnly) {
+        if (fresh) {
+          clone = importDashboardNode(fresh);
+          if (existing) {
+            existing.replaceWith(clone);
+          } else if (previous) {
+            previous.after(clone);
+          } else {
+            header.appendChild(clone);
+          }
+          existing = clone;
+        } else if (existing) {
+          existing.remove();
+          existing = null;
+        }
+      }
+      previous = existing || previous;
+    });
+
+    restoreDashboardBlockFocus(header, savedFocus);
+  }
+
+  // The status header is computed server-side from the saved days, and a
+  // pregnancy-test result is one of the inputs. The journal itself updates as
+  // the owner clicks, so the dashboard page is fetched again and only the
+  // dependent blocks above are swapped: the form, its focus and the goal chip
+  // stay as they are. Newest request wins; a refresh that fails for any other
+  // reason leaves the header as it was, since the save itself already succeeded.
+  // The binding the page's day form carries names the account the page was
+  // rendered for. A page fetched after another account signed in carries that
+  // account's binding; one carrying none is not this page's either.
+  function dashboardPageAccountBinding(root) {
+    var input = root ? root.querySelector("[data-dashboard-save-form] input[name='day_form_account']") : null;
+    return input ? String(input.value || "") : "";
+  }
+
+  // The refresh names the account its answer is meant for, and the server
+  // refuses it with this key when another account holds the session by now,
+  // sending none of that account's page. The key rides the JSON envelope the
+  // refusal answers with, as no HTMX request asked for a fragment.
+  var DASHBOARD_PAGE_ACCOUNT_REFUSAL = "day form page account changed";
+
+  // The structured key of the JSON envelope is read, as the restore client does;
+  // the top-level string is consulted only when the envelope carries no detail.
+  function dashboardRefusalIsAccountChange(body) {
+    var parsed;
+    var key;
+    try {
+      parsed = JSON.parse(String(body || ""));
+    } catch {
+      return false;
+    }
+    if (!parsed || typeof parsed !== "object") {
+      return false;
+    }
+    key = parsed.error_detail && typeof parsed.error_detail === "object" ? parsed.error_detail.key : parsed.error;
+    return key === DASHBOARD_PAGE_ACCOUNT_REFUSAL;
+  }
+
+  // The header this page shows could not be refreshed because the session now
+  // belongs to another account. Nothing is painted, and the owner is told why in
+  // the journal's own status area, in place of a refresh that would otherwise
+  // just never come. The entry the owner typed stays where it is.
+  //
+  // The save that triggered the refresh did land, so the notice is not tagged as
+  // a rejected save and the indicator no longer claims "Saved" beside a notice
+  // about another account. The notice stays until the next save starts, like
+  // any other: that save is refused with its own account-changed notice, which
+  // replaces this one.
+  //
+  // A conflict choice's read of the stored day is refused the same way, on
+  // either day form: it names its form. Each day form carries the copy, since
+  // the refusal's JSON envelope carries a key and no text; the server's own
+  // text (serverText) stands in only for a form without it.
+  function noteDashboardRefreshAccountChanged(dayForm, serverText) {
+    var form = dayForm || document.querySelector("[data-dashboard-save-form]");
+    var message = form ? String(form.getAttribute("data-day-open-refused-text") || serverText || "").trim() : "";
+    var indicator;
+
+    if (message && renderDaySaveFailure(form, message, "account-changed", OPEN_ACCOUNT_CHANGED_NOTICE_KEY)) {
+      indicator = dashboardAutosaveIndicator(form);
+      // Only the settled "Saved" is withdrawn: a save already running again
+      // keeps its own state.
+      if (indicator && indicator.getAttribute("data-autosave-state") === "saved") {
+        setDashboardAutosaveIndicator(form, "idle");
+      }
+    }
+    return false;
+  }
+
+  function refreshDashboardStatusHeader() {
+    var current = document.querySelector("[data-dashboard-status-header]");
+    var headers;
+    var token;
+    var pageBinding;
+
+    if (!current || typeof window.fetch !== "function" || typeof window.DOMParser !== "function") {
+      return Promise.resolve(false);
+    }
+
+    dashboardStatusRefreshToken += 1;
+    token = dashboardStatusRefreshToken;
+    headers = dashboardRequestHeaders();
+    delete headers["Content-Type"];
+    delete headers["HX-Request"];
+    headers.Accept = "text/html";
+    // A GET of the dashboard carries the binding only from the script (this
+    // refresh and a conflict choice's reload): plain navigation sends none and
+    // is answered as ever.
+    pageBinding = dashboardPageAccountBinding(document);
+    if (pageBinding) {
+      headers[DAY_FORM_ACCOUNT_HEADER_NAME] = pageBinding;
+    }
+
+    return window.fetch(window.location.pathname + window.location.search, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: headers
+    }).then(function (response) {
+      if (response.ok) {
+        return response.text().then(function (text) {
+          return { text: text, refused: false };
+        });
+      }
+      if (response.status === 409 && typeof response.text === "function") {
+        return response.text().then(function (body) {
+          return { text: "", refused: dashboardRefusalIsAccountChange(body) };
+        });
+      }
+      return { text: "", refused: false };
+    }).then(function (result) {
+      var text = result.text;
+      var fetched;
+      var binding;
+      var fetchedBinding;
+      var next;
+      var latest;
+
+      if (dashboardStatusRefreshToken !== token) {
+        return false;
+      }
+      if (result.refused) {
+        return noteDashboardRefreshAccountChanged();
+      }
+      if (!text) {
+        return false;
+      }
+      fetched = new window.DOMParser().parseFromString(text, "text/html");
+      // The GET runs under whichever account holds the cookie now; the server
+      // refuses it when that is not this page's, and this comparison holds the
+      // line if it ever answers anyway. A header rendered for another account is
+      // never painted into this page. A page that names no account at all (the
+      // sign-in page, after the session ended) is not a change of account and
+      // stays quiet.
+      binding = dashboardPageAccountBinding(document);
+      fetchedBinding = dashboardPageAccountBinding(fetched);
+      if (!binding || fetchedBinding !== binding) {
+        return fetchedBinding && binding ? noteDashboardRefreshAccountChanged() : false;
+      }
+      next = fetched.querySelector("[data-dashboard-status-header]");
+      latest = document.querySelector("[data-dashboard-status-header]");
+      if (!next || !latest) {
+        return false;
+      }
+      swapDashboardPregnancyBlocks(latest, next);
+      return true;
+    }).catch(function () {
+      return false;
+    });
+  }
+
+  // Two channels save the same day — the autosave fetch and an htmx Save —
+  // and their answers arrive in either order. Each save draws a number from
+  // one counter when it goes out; an accepted answer becomes the base only if
+  // no later save's answer already did, so an older answer arriving last
+  // cannot put back a value a newer save replaced (the next edit would send
+  // that stale value as its base and be refused as a conflict).
+  function nextDaySaveSequence(form) {
+    form.__ovumcyDaySaveSequence = (form.__ovumcyDaySaveSequence || 0) + 1;
+    return form.__ovumcyDaySaveSequence;
+  }
+
+  function acceptDaySaveSequence(form, sequence) {
+    if ((sequence || 0) < (form.__ovumcyDayBaseSequence || 0)) {
+      return false;
+    }
+    form.__ovumcyDayBaseSequence = sequence || 0;
+    return true;
+  }
+
+  // An answer to a save older than the one the base already holds is about a
+  // state no longer on the page: the newer save carried everything typed up to
+  // it. Whatever it says — a refusal, a conflict, an unreachable server — it
+  // changes neither the indicator nor the notice, and stops nothing.
+  function isStaleDaySaveAnswer(form, sequence) {
+    return (sequence || 0) < (form.__ovumcyDayBaseSequence || 0);
+  }
+
+  // Except that the account changed: no newer save can land under another
+  // account either, so that refusal is shown whichever save it answers.
+  function dayRefusalIsAccountChange(responseText) {
+    var parsed = parseServerStatusError(String(responseText || ""));
+    return !!(parsed && isAccountChangedNoticeKey(parsed.key)) || dashboardRefusalIsAccountChange(responseText);
+  }
+
+  function staleDayRefusalIgnored(form, sequence, responseText) {
+    return isStaleDaySaveAnswer(form, sequence) && !dayRefusalIsAccountChange(responseText);
+  }
+
+  // The htmx save's failure renderers run on both sides of promoteDaySaveBase
+  // (htmx fires responseError before afterRequest, sendError after it), so the
+  // verdict is read from the sequence still in flight, or from the one the
+  // answered request left behind.
+  function htmxDaySaveRefusalIgnored(form, responseText) {
+    var stale = form.__ovumcyDayPatchSentSequence
+      ? isStaleDaySaveAnswer(form, form.__ovumcyDayPatchSentSequence)
+      : !!form.__ovumcyDayPatchAnswerStale;
+    return stale && !dayRefusalIsAccountChange(responseText);
+  }
+
+  window.__ovumcyHtmxDaySaveRefusalIgnored = htmxDaySaveRefusalIgnored;
+
+  function runDashboardAutosave(form, mode) {
+    var requestVersion;
+    var sentSequence;
+    var endpoint;
+    var url;
+    var method;
+    var headers;
+    var body;
+    var previousState;
+    var sentState;
+
+    if (!form || form.dataset.autosaveDirty !== "true") {
+      return Promise.resolve(true);
+    }
+    if (form.__ovumcyAutosaveInFlight) {
+      return form.__ovumcyAutosaveInFlight;
+    }
+
+    clearDashboardAutosaveTimers(form);
+    if (!validateTemperatureInputs(form, false)) {
+      setDashboardAutosaveIndicator(form, "invalid");
+      scheduleDashboardAutosaveIdleReset(form);
+      return Promise.resolve(false);
+    }
+    clearDashboardSaveNotice(form);
+    setDashboardAutosaveIndicator(form, "saving");
+
+    requestVersion = form.__ovumcyAutosaveVersion || 0;
+    captureDashboardPersistedState(form);
+    previousState = form.__ovumcyPersistedState;
+    endpoint = dashboardAutosaveEndpoint(form);
+    method = endpoint.method;
+    url = endpoint.url;
+    headers = dashboardRequestHeaders(form);
+    body = buildDashboardAutosaveBody(form);
+    // What is on the wire is what the server will hold: snapshot it here, and
+    // promote it to "persisted" only once the server has said yes.
+    sentState = dashboardFormState(form, false);
+    sentSequence = nextDaySaveSequence(form);
+
+    // Which edit is on the wire, readable from outside this call: the unload
+    // flush has to know whether the open request already carries the newest
+    // body or an older one, and which fields it is writing.
+    form.__ovumcyAutosaveInFlightVersion = requestVersion;
+    form.__ovumcyAutosaveInFlightState = sentState;
+    // Every save rides a keepalive request, not only the unload flush: a save
+    // the debounce already put on the wire is one the owner has seen start, and
+    // a reload or a closed tab must not cancel it. One request carries the
+    // edit; nothing is re-sent behind it. The body stays well inside the
+    // browser's 64 KiB keepalive budget — the note is capped at 2000
+    // characters, under 18 KiB URL-encoded.
+    form.__ovumcyAutosaveInFlight = window.fetch(url, {
+      method: method,
+      credentials: "same-origin",
+      keepalive: true,
+      headers: headers,
+      body: body.toString()
+    }).then(function (response) {
+      if (!response.ok) {
+        return response.text().catch(function () {
+          return "";
+        }).then(function (text) {
+          if (staleDayRefusalIgnored(form, sentSequence, text)) {
+            return true;
+          }
+          failDashboardAutosave(form, text, response.status);
+          return false;
+        });
+      }
+      notifyAutosaveNotice(response);
+      if ((form.__ovumcyAutosaveVersion || 0) === requestVersion) {
+        delete form.dataset.autosaveDirty;
+      }
+      // Undo goes back one step, to the state the server held before this
+      // save. Undoing an undo is not offered: depth stays at one. A save that
+      // carried no change — a blur can fire one — is not a step, so it leaves
+      // the existing step back alone instead of collapsing it onto itself.
+      // An answer older than one already accepted moves neither the base nor
+      // the step back: the newer save's are the current ones.
+      if (acceptDaySaveSequence(form, sentSequence)) {
+        if (mode === "undo") {
+          form.__ovumcyAutosaveUndo = null;
+        } else if (previousState && dashboardStateKey(sentState) !== dashboardStateKey(previousState)) {
+          form.__ovumcyAutosaveUndo = previousState;
+        }
+        form.__ovumcyPersistedState = sentState;
+      }
+      form.__ovumcyAutosaveFailed = false;
+      setDashboardAutosaveIndicator(form, "saved");
+      if (previousState && dashboardStateValue(sentState, "pregnancy_test") !== dashboardStateValue(previousState, "pregnancy_test")) {
+        refreshDashboardStatusHeader();
+      }
+      return readDashboardSaveFeedback(response).then(function (text) {
+        renderDashboardSaveFeedback(form, text);
+        return true;
+      });
+    }).catch(function () {
+      if (staleDayRefusalIgnored(form, sentSequence, "")) {
+        return true;
+      }
+      failDashboardAutosave(form, "");
+      return false;
+    }).finally(function () {
+      form.__ovumcyAutosaveInFlight = null;
+      form.__ovumcyAutosaveInFlightVersion = 0;
+      form.__ovumcyAutosaveInFlightState = null;
+      if (form.dataset.autosaveDirty === "true" && !form.__ovumcyAutosaveFailed) {
+        form.__ovumcyAutosaveTimer = window.setTimeout(function () {
+          runDashboardAutosave(form);
+        }, 2000);
+      }
+      // An edit that held the page across midnight has landed on the day the
+      // page shows; with nothing left outstanding, move to the new day.
+      reloadDashboardOnNewDay();
+    });
+
+    return form.__ovumcyAutosaveInFlight;
+  }
+
+  // The item-32 safety rail: only a control the owner actually touched marks
+  // the form dirty, and only a dirty form is ever sent. An untouched dashboard
+  // therefore issues no request at all, and no default value is ever recorded
+  // as an observation about the day.
+  function markDashboardAutosaveDirty(form) {
+    if (!form) {
+      return;
+    }
+    captureDashboardPersistedState(form);
+    form.__ovumcyAutosaveVersion = (form.__ovumcyAutosaveVersion || 0) + 1;
+    form.dataset.autosaveDirty = "true";
+    form.__ovumcyAutosaveFailed = false;
+    if (form.__ovumcyAutosaveInFlight) {
+      return;
+    }
+    // The row reports saves, not keystrokes: an edit leaves the last outcome
+    // standing until the next save replaces it. Rewriting it on every change
+    // reflowed the row under the pointer — clicking Undo blurs the field being
+    // typed in, the browser's change event lands first, the row re-laid out and
+    // the click hit the container instead of the button (measured in the
+    // browser: the click's target was the indicator DIV).
+    if (form.__ovumcyAutosaveTimer) {
+      window.clearTimeout(form.__ovumcyAutosaveTimer);
+    }
+    form.__ovumcyAutosaveTimer = window.setTimeout(function () {
+      runDashboardAutosave(form);
+    }, 2000);
+  }
+
+  // Outcome-independent by design: the indicator row reports save state, and a
+  // failure is reported by the save-status swap instead. The finalizer only
+  // stands the row down.
+  function finalizeDashboardManualSave(form) {
+    if (!form) {
+      return;
+    }
+    clearDashboardAutosaveTimers(form);
+    delete form.dataset.autosaveDirty;
+    setDashboardAutosaveIndicator(form, "idle");
+  }
+
+  window.__ovumcyFinalizeDashboardManualSave = finalizeDashboardManualSave;
+
+  // The retry the failure notice offers re-enters this runner rather than
+  // asking htmx to submit the form: one save mechanism per form.
+  function retryDashboardAutosave(form) {
+    if (!form) {
+      return Promise.resolve(false);
+    }
+    clearDashboardAutosaveTimers(form);
+    form.__ovumcyAutosaveFailed = false;
+    form.dataset.autosaveDirty = "true";
+    return runDashboardAutosave(form);
+  }
+
+  window.__ovumcyRetryDashboardAutosave = retryDashboardAutosave;
+
+  // Undoing the first save of a day that was empty cannot be expressed as
+  // another upsert: an empty entry is an absent entry, so the undo issues the
+  // same DELETE the "clear today" action does.
+  function runDashboardUndoClear(form, undoState) {
+    var url = String(form.getAttribute("data-autosave-clear-url") || "").trim();
+    if (!url) {
+      return Promise.resolve(false);
+    }
+
+    var sentSequence = nextDaySaveSequence(form);
+    setDashboardAutosaveIndicator(form, "saving");
+    form.__ovumcyAutosaveInFlight = window.fetch(url, {
+      method: "DELETE",
+      credentials: "same-origin",
+      // Started is started: like every autosave, the undo outlives the page.
+      keepalive: true,
+      headers: dashboardRequestHeaders(form)
+    }).then(function (response) {
+      if (!response.ok) {
+        return response.text().catch(function () {
+          return "";
+        }).then(function (text) {
+          if (staleDayRefusalIgnored(form, sentSequence, text)) {
+            return true;
+          }
+          failDashboardAutosave(form, text, response.status);
+          return false;
+        });
+      }
+      delete form.dataset.autosaveDirty;
+      if (acceptDaySaveSequence(form, sentSequence)) {
+        form.__ovumcyPersistedState = undoState;
+      }
+      form.__ovumcyAutosaveFailed = false;
+      setDashboardAutosaveIndicator(form, "saved");
+      // The day is gone server-side, and the page around the journal (cycle
+      // day, warnings, the clear action itself) was rendered against it. The
+      // clear endpoint asks for the dashboard back; honor it.
+      reloadDashboardAfterUndo(response);
+      return true;
+    }).catch(function () {
+      if (staleDayRefusalIgnored(form, sentSequence, "")) {
+        return true;
+      }
+      failDashboardAutosave(form, "");
+      return false;
+    }).finally(function () {
+      form.__ovumcyAutosaveInFlight = null;
+    });
+
+    return form.__ovumcyAutosaveInFlight;
+  }
+
+  function reloadDashboardAfterUndo(response) {
+    var target = response && response.headers && typeof response.headers.get === "function"
+      ? String(response.headers.get("HX-Redirect") || "").trim()
+      : "";
+    if (!target || typeof window.location.assign !== "function") {
+      return;
+    }
+    window.location.assign(target);
+  }
+
+  function runDashboardUndo(form) {
+    var undoState = form ? form.__ovumcyAutosaveUndo : null;
+    if (!undoState) {
+      return Promise.resolve(false);
+    }
+
+    clearDashboardAutosaveTimers(form);
+    clearDashboardSaveNotice(form);
+    // Depth one: the step back is consumed by taking it.
+    form.__ovumcyAutosaveUndo = null;
+    restoreDashboardFormState(form, undoState.entries);
+
+    if (undoState.empty) {
+      return runDashboardUndoClear(form, undoState);
+    }
+
+    form.__ovumcyAutosaveVersion = (form.__ovumcyAutosaveVersion || 0) + 1;
+    form.dataset.autosaveDirty = "true";
+    form.__ovumcyAutosaveFailed = false;
+    // Same path, same status surface: an undo that fails is reported exactly
+    // like a save that fails.
+    return runDashboardAutosave(form, "undo");
+  }
+
+  function isDashboardSaveForm(form) {
+    return !!(form && form.matches && form.matches("[data-dashboard-save-form]"));
+  }
+
+  // One request that outlives the page. Nothing is sent from `beforeunload`:
+  // it fires before the owner answers the leave prompt, and a body sent from a
+  // page that then stays is on the wire unordered against every save made
+  // after it — an older body landing last reverts a newer commit. Every unload
+  // write goes out from `pagehide`, which fires only once the page is really
+  // going (a cancelled leave never reaches it).
+  function sendKeepaliveOnPageHide(request) {
+    window.fetch(request.url, {
+      method: request.method,
+      credentials: "same-origin",
+      keepalive: true,
+      headers: request.headers,
+      body: request.body
+    }).catch(function () {
+      // The page is leaving; there is no surface left to report to.
+    });
+  }
+
+  // The page going away is the last chance the newest journal value gets, and
+  // the ordinary runner cannot take it: while a save is open it hands back that
+  // pending promise, which carries the older body. An edit made in that window
+  // bumps the version and queues nothing — the only thing that would ever send
+  // it is the re-arm in the runner's `finally`, a 2 s timer no unload survives.
+  // So a newer version leaves on its own keepalive request.
+  //
+  // This is the dashboard form's ONLY unload writer. The form carries hx-put,
+  // so an htmx submit (Enter in a field) can be open too, carrying the form as
+  // it stood when it went out; that XMLHttpRequest dies with the page. What
+  // goes out in its place is the form as it stands now — the journal autosaves,
+  // so the newest value typed is the one owed — on one request, never the htmx
+  // snapshot beside it: two unordered writes let the older one land last.
+  //
+  // The day write is idempotent, so a version this flush already sent is not
+  // taken off the dirty ledger: should the page come back from the
+  // back/forward cache, the normal path re-sending the same body costs
+  // nothing, while clearing dirty here against a request whose outcome nobody
+  // will see could lose the edit twice.
+  //
+  // The open request and this one are unordered. A field the open request is
+  // writing leaves here without a base: whichever lands first, this newer
+  // value is the one owed, and the older request — whose base the newer write
+  // no longer matches — is the one the server refuses.
+  function dashboardUnloadUnbasedNames(form, htmxSave) {
+    var base = form.__ovumcyPersistedState ? form.__ovumcyPersistedState.entries : [];
+    var names = [];
+    if (form.__ovumcyAutosaveInFlight && form.__ovumcyAutosaveInFlightState) {
+      names = names.concat(changedDayFieldNames(form.__ovumcyAutosaveInFlightState.entries, base));
+    }
+    if (htmxSave && form.__ovumcyDayPatchSentEntries) {
+      names = names.concat(changedDayFieldNames(form.__ovumcyDayPatchSentEntries, base));
+    }
+    return names;
+  }
+
+  function flushDashboardAutosaveOnPageHide(form) {
+    var htmxSave;
+    var version;
+    var endpoint;
+    var request;
+
+    if (!form) {
+      return;
+    }
+    htmxSave = form.__ovumcyDaySaveInFlight || null;
+    if (form.dataset.autosaveDirty !== "true" && !htmxSave) {
+      return;
+    }
+    if (!htmxSave && !form.__ovumcyAutosaveInFlight) {
+      runDashboardAutosave(form);
+      return;
+    }
+
+    version = form.__ovumcyAutosaveVersion || 0;
+    // The open autosave already carries this edit, and it is a keepalive one:
+    // it outlives the page on its own.
+    if (form.__ovumcyAutosaveInFlight && version === (form.__ovumcyAutosaveInFlightVersion || 0)) {
+      return;
+    }
+    // pagehide fires again after a back/forward-cache restore: send once.
+    if (form.__ovumcyAutosaveUnloadFlushedVersion === version) {
+      return;
+    }
+
+    // The same refusal the ordinary runner makes: a body it would not send is
+    // not one to smuggle out on the unload path. The open htmx request's body
+    // was accepted for sending, so it is the newest one left to keep.
+    if (validateTemperatureInputs(form, false)) {
+      endpoint = dashboardAutosaveEndpoint(form);
+      request = {
+        method: endpoint.method,
+        url: endpoint.url,
+        headers: dashboardRequestHeaders(form),
+        body: buildDashboardAutosaveBody(form, dashboardUnloadUnbasedNames(form, htmxSave)).toString()
+      };
+    } else if (htmxSave) {
+      request = htmxSave;
+    } else {
+      return;
+    }
+
+    form.__ovumcyAutosaveUnloadFlushedVersion = version;
+    if (htmxSave) {
+      htmxSave.resent = true;
+    }
+    sendKeepaliveOnPageHide(request);
+  }
+
+  // The dashboard is today's page: every day URL on it — the autosave PUT, the
+  // clear and undo DELETEs, the cycle-start toggle — names the date the server
+  // rendered it for. Left open across the owner's midnight, it would go on
+  // writing the new day's entries into yesterday with nothing on screen saying
+  // so. The local date the page opened on is noted, and once the clock has
+  // moved past it the page reloads, which re-renders every one of those URLs
+  // for the new day at once.
+  //
+  // The reload waits for anything outstanding: an edit that is dirty, on the
+  // wire or refused stays on screen, is saved to the day the page shows, and
+  // the reload follows that save. Typed text is never dropped for it.
+  var DASHBOARD_DAY_CHECK_INTERVAL_MS = 60000;
+  var dashboardOpenedOnDay = "";
+  var dashboardDayReloadStarted = false;
+
+  // The browser's own zone is the one the timezone header and cookie report,
+  // so the server's "today" for this page moves when this key does. Only a
+  // change is read, never a comparison with the rendered date.
+  function dashboardLocalDayKey(at) {
+    var now = typeof at === "number" ? new Date(at) : new Date();
+    return String(now.getFullYear()) + "-" + String(now.getMonth() + 1) + "-" + String(now.getDate());
+  }
+
+  // The page's day is keyed at the moment its navigation started, before the
+  // server rendered it, so a render that straddles midnight costs at most one
+  // extra reload instead of a page that shows yesterday and never moves.
+  function dashboardNavigationStartDayKey() {
+    var elapsed = window.performance && typeof window.performance.now === "function" ? window.performance.now() : 0;
+    return dashboardLocalDayKey(Date.now() - elapsed);
+  }
+
+  function dashboardHoldsOutstandingWork() {
+    var forms = document.querySelectorAll("[data-dashboard-save-form]");
+    for (var index = 0; index < forms.length; index++) {
+      var form = forms[index];
+      if (
+        form.dataset.autosaveDirty === "true" ||
+        form.__ovumcyAutosaveInFlight ||
+        form.__ovumcyDaySaveInFlight ||
+        form.__ovumcyAutosaveFailed
+      ) {
+        return true;
+      }
+    }
+    // Any other request on the page (cycle start, clear today) is still
+    // running while htmx keeps its request class on the element.
+    return !!document.querySelector(".htmx-request");
+  }
+
+  function reloadDashboardOnNewDay() {
+    if (dashboardDayReloadStarted || !dashboardOpenedOnDay) {
+      return false;
+    }
+    if (dashboardLocalDayKey() === dashboardOpenedOnDay || dashboardHoldsOutstandingWork()) {
+      return false;
+    }
+    dashboardDayReloadStarted = true;
+    window.location.reload();
+    return true;
+  }
+
+  function bindDashboardDayRollover() {
+    if (dashboardOpenedOnDay) {
+      return;
+    }
+    dashboardOpenedOnDay = dashboardNavigationStartDayKey();
+
+    // A page in view is checked on a clock; a page coming back from the
+    // background, a sleeping laptop or the back/forward cache is checked the
+    // moment it is shown again.
+    window.setInterval(reloadDashboardOnNewDay, DASHBOARD_DAY_CHECK_INTERVAL_MS);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState !== "hidden") {
+        reloadDashboardOnNewDay();
+      }
+    });
+    window.addEventListener("pageshow", reloadDashboardOnNewDay);
+  }
+
+  function bindDashboardAutosaveBeforeUnload() {
+    if (document.body && document.body.dataset.dashboardAutosaveBeforeUnloadBound === "1") {
+      return;
+    }
+    if (document.body) {
+      document.body.dataset.dashboardAutosaveBeforeUnloadBound = "1";
+    }
+
+    // Decides the prompt, sends nothing: the owner may yet stay.
+    window.addEventListener("beforeunload", function (event) {
+      var forms = document.querySelectorAll("[data-dashboard-save-form]");
+      var saving = false;
+      for (var index = 0; index < forms.length; index++) {
+        if (forms[index].__ovumcyAutosaveInFlight || forms[index].__ovumcyDaySaveInFlight) {
+          saving = true;
+        }
+      }
+      if (saving) {
+        warnBeforeLeavingDuringSave(event);
+      }
+    });
+
+    window.addEventListener("pagehide", function () {
+      var forms = document.querySelectorAll("[data-dashboard-save-form]");
+      for (var index = 0; index < forms.length; index++) {
+        flushDashboardAutosaveOnPageHide(forms[index]);
+      }
+    });
+  }
+
+  // The keepalive request is what keeps the edit; the browser's own leave
+  // prompt is the second rail, for whatever the network does to a request
+  // that has to outlive its page.
+  function warnBeforeLeavingDuringSave(event) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+
+  // An explicit Save goes out through htmx on an XMLHttpRequest, which the
+  // browser cancels with the page. The body that request carries is noted
+  // when it is sent, so the unload path can hand that same body — not
+  // whatever the form holds by then — to a keepalive request that outlives
+  // the page. The day upsert is a full-form, idempotent PUT: should the
+  // original also land, the second write changes nothing.
+  function rememberDaySaveInFlight(event) {
+    var form = dayEditorFormFromEvent(event);
+    var config = event && event.detail ? event.detail.requestConfig : null;
+    var verb;
+
+    if (!form || !config || config.elt !== form) {
+      return;
+    }
+    verb = String(config.verb || "").toUpperCase();
+    if (!verb || verb === "GET") {
+      return;
+    }
+    form.__ovumcyDaySaveInFlight = {
+      method: verb,
+      url: String(config.path || ""),
+      headers: Object.assign({}, config.headers || {}),
+      body: new URLSearchParams(config.formData).toString(),
+      resent: false
+    };
+  }
+
+  function forgetDaySaveInFlight(event) {
+    var form = dayEditorFormFromEvent(event);
+    if (form) {
+      form.__ovumcyDaySaveInFlight = null;
+    }
+  }
+
+  // What the calendar owner expects kept is the explicit Save they pressed —
+  // the noted body, never an edit typed after it and not saved.
+  function resendDaySaveOnPageHide(form) {
+    var pending = form.__ovumcyDaySaveInFlight;
+    // pagehide fires again after a back/forward-cache restore: send once.
+    if (!pending || pending.resent) {
+      return;
+    }
+    pending.resent = true;
+    sendKeepaliveOnPageHide(pending);
+  }
+
+  // Every day-save form gets exactly one unload writer. The dashboard form
+  // matches the selector too (it carries hx-put), but its own pagehide flush
+  // owns it — it sends the newer of the htmx body and the form — so this guard
+  // only notes its htmx request and leaves the writing alone.
+  function daySaveFormsOwnedByUnloadGuard() {
+    var forms = document.querySelectorAll(DAY_SAVE_FORM_SELECTOR);
+    var owned = [];
+    for (var index = 0; index < forms.length; index++) {
+      if (!isDashboardSaveForm(forms[index])) {
+        owned.push(forms[index]);
+      }
+    }
+    return owned;
+  }
+
+  // ---- The partial day write ------------------------------------------------
+  //
+  // A day form sends only the fields the owner changed, each beside the value
+  // the edit was based on (base_<field>): what the page was rendered with, or
+  // what the last accepted save left. The server keeps every field a save does
+  // not name, so a change made on another device to another field survives,
+  // and it refuses the save (409) only when a field the save names was changed
+  // there too. The day fields are whatever the form posts: every name below is
+  // the exception, never the rule.
+  var DAY_PATCH_BASE_PREFIX = "base_";
+  // Not day fields: they ride along on every save exactly as the form holds
+  // them.
+  var DAY_PATCH_PASSTHROUGH = ["csrf_token", "day_form_account", "source", "ack_period_tip"];
+  // Not day fields either, but an answer: the inline cycle-start confirmation
+  // goes out with the save that changed it and no other. Riding along on every
+  // save, a yes given once was given again by each later edit of the day, and
+  // re-marked a start the owner had since un-marked.
+  var DAY_PATCH_SENT_WHEN_CHANGED = ["cycle_start"];
+  // The method override names the full write a submit without this script
+  // posts; the partial write carries none.
+  var DAY_PATCH_DROPPED = ["_method"];
+  // An unchecked checkbox posts nothing, and a field a partial write leaves
+  // out keeps its stored value: turning the period off is sent as an explicit
+  // false, never inferred from absence.
+  var DAY_PATCH_EXPLICIT_FALSE = ["is_period"];
+
+  function groupDayEntries(entries) {
+    var grouped = { values: {}, order: [] };
+    (entries || []).forEach(function (entry) {
+      if (!Object.prototype.hasOwnProperty.call(grouped.values, entry[0])) {
+        grouped.values[entry[0]] = [];
+        grouped.order.push(entry[0]);
+      }
+      grouped.values[entry[0]].push(entry[1]);
+    });
+    return grouped;
+  }
+
+  // A checkbox group posts its members in markup order; the set is the value.
+  function sameDayValues(left, right) {
+    var a = (left || []).slice().sort();
+    var b = (right || []).slice().sort();
+    if (a.length !== b.length) {
+      return false;
+    }
+    for (var index = 0; index < a.length; index++) {
+      if (a[index] !== b[index]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function isDayFieldName(name) {
+    return DAY_PATCH_PASSTHROUGH.indexOf(name) === -1 &&
+      DAY_PATCH_SENT_WHEN_CHANGED.indexOf(name) === -1 &&
+      DAY_PATCH_DROPPED.indexOf(name) === -1;
+  }
+
+  function dayFieldNamesOf(current, base) {
+    var names = current.order.slice();
+    base.order.forEach(function (name) {
+      if (names.indexOf(name) === -1) {
+        names.push(name);
+      }
+    });
+    return names.filter(isDayFieldName);
+  }
+
+  function changedDayFieldNames(currentEntries, baseEntries) {
+    var current = groupDayEntries(currentEntries);
+    var base = groupDayEntries(baseEntries);
+    return dayFieldNamesOf(current, base).filter(function (name) {
+      return !sameDayValues(current.values[name], base.values[name]);
+    });
+  }
+
+  // A field with no value left (an emptied group, a cleared radio) is still
+  // named, so the write clears it instead of keeping what is stored.
+  function pushDayPatchField(out, key, field, values) {
+    if (values && values.length > 0) {
+      values.forEach(function (value) {
+        out.push([key, value]);
+      });
+      return;
+    }
+    out.push([key, DAY_PATCH_EXPLICIT_FALSE.indexOf(field) !== -1 ? "false" : ""]);
+  }
+
+  function dayPatchEntries(currentEntries, baseEntries, unbasedNames) {
+    var current = groupDayEntries(currentEntries);
+    var base = groupDayEntries(baseEntries);
+    var changed = changedDayFieldNames(currentEntries, baseEntries);
+    var out = [];
+
+    current.order.forEach(function (name) {
+      var sentWhenChanged = DAY_PATCH_SENT_WHEN_CHANGED.indexOf(name) !== -1;
+      if (DAY_PATCH_PASSTHROUGH.indexOf(name) !== -1 ||
+        (sentWhenChanged && !sameDayValues(current.values[name], base.values[name]))) {
+        current.values[name].forEach(function (value) {
+          out.push([name, value]);
+        });
+      }
+    });
+    changed.forEach(function (name) {
+      pushDayPatchField(out, name, name, current.values[name]);
+      if (!unbasedNames || unbasedNames.indexOf(name) === -1) {
+        pushDayPatchField(out, DAY_PATCH_BASE_PREFIX + name, name, base.values[name]);
+      }
+    });
+    return out;
+  }
+
+  // What the server is known to hold for this form: the dashboard's persisted
+  // state (which its undo also reads), or the editor's own record.
+  function dayFormBaseEntries(form) {
+    if (isDashboardSaveForm(form)) {
+      captureDashboardPersistedState(form);
+      return form.__ovumcyPersistedState.entries;
+    }
+    if (!form.__ovumcyDayBaseEntries) {
+      form.__ovumcyDayBaseEntries = dashboardFormEntries(form);
+    }
+    return form.__ovumcyDayBaseEntries;
+  }
+
+  function setDayFormBase(form, entries, empty) {
+    if (isDashboardSaveForm(form)) {
+      form.__ovumcyPersistedState = { entries: entries, empty: !!empty };
+      return;
+    }
+    form.__ovumcyDayBaseEntries = entries;
+  }
+
+  // A day form submitted through htmx (the calendar's Save, Enter in a
+  // journal field) carries hx-put; it goes out as the partial write instead.
+  // The request config's formData is replaced as well as its parameters, so
+  // the unload guard notes the body that was actually sent.
+  function convertDaySaveToPatch(event) {
+    var detail = event ? event.detail : null;
+    var form = detail ? detail.elt : null;
+    var sent = [];
+    var formData;
+    var parameters = {};
+    var owner = dayEditorFormFromEvent(event);
+
+    // Any request of the form starts with no stale verdict: the last answered
+    // save's is not this one's.
+    if (owner) {
+      owner.__ovumcyDayPatchAnswerStale = false;
+    }
+    if (!form || !form.matches || !form.matches(DAY_SAVE_FORM_SELECTOR)) {
+      return;
+    }
+    if (String(detail.verb || "").toLowerCase() !== "put" || !detail.formData || typeof detail.formData.forEach !== "function") {
+      return;
+    }
+    detail.formData.forEach(function (value, name) {
+      sent.push([name, String(value)]);
+    });
+    formData = new window.FormData();
+    dayPatchEntries(sent, dayFormBaseEntries(form)).forEach(function (entry) {
+      formData.append(entry[0], entry[1]);
+      if (Object.prototype.hasOwnProperty.call(parameters, entry[0])) {
+        parameters[entry[0]] = [].concat(parameters[entry[0]], entry[1]);
+      } else {
+        parameters[entry[0]] = entry[1];
+      }
+    });
+    detail.verb = "patch";
+    detail.formData = formData;
+    detail.parameters = parameters;
+    form.__ovumcyDayPatchSentEntries = sent.filter(function (entry) {
+      return entry[0] !== "csrf_token";
+    });
+    form.__ovumcyDayPatchSentSequence = nextDaySaveSequence(form);
+  }
+
+  // An accepted save is the new base: the next edit is based on what it left —
+  // unless a later save's answer (the autosave's) already became the base.
+  function promoteDaySaveBase(event) {
+    var form = dayEditorFormFromEvent(event);
+    var detail = event ? event.detail : null;
+    if (!form || !form.__ovumcyDayPatchSentEntries) {
+      return;
+    }
+    form.__ovumcyDayPatchAnswerStale = isStaleDaySaveAnswer(form, form.__ovumcyDayPatchSentSequence);
+    if (detail && detail.successful && acceptDaySaveSequence(form, form.__ovumcyDayPatchSentSequence)) {
+      setDayFormBase(form, form.__ovumcyDayPatchSentEntries, false);
+    }
+    form.__ovumcyDayPatchSentEntries = null;
+    form.__ovumcyDayPatchSentSequence = 0;
+  }
+
+  function restoreDayFormEntries(form, entries) {
+    restoreDashboardFormState(form, entries);
+    if (form.matches && form.matches("[data-day-editor-form]")) {
+      syncDayEditorForm(form);
+    }
+  }
+
+  // The owner's answer to a refused save. The day is read again as the server
+  // renders it now. A field this edit did not change takes the stored value; a
+  // field both sides changed takes the owner's choice; a field only this edit
+  // changed stays. The stored day becomes the new base, so "keep mine"
+  // re-sends against it and wins, while "take theirs" leaves only this edit's
+  // other changes to send.
+  function applyDaySaveConflictChoice(form, freshForm, choice) {
+    var freshEntries = dashboardFormEntries(freshForm);
+    var currentEntries = dashboardFormEntries(form);
+    var base = groupDayEntries(dayFormBaseEntries(form));
+    var current = groupDayEntries(currentEntries);
+    var theirs = groupDayEntries(freshEntries);
+    var merged = [];
+
+    current.order.forEach(function (name) {
+      if (!isDayFieldName(name)) {
+        current.values[name].forEach(function (value) {
+          merged.push([name, value]);
+        });
+      }
+    });
+    dayFieldNamesOf(current, theirs).concat(dayFieldNamesOf(base, base)).forEach(function (name, index, names) {
+      var mineChanged;
+      var theirsChanged;
+      var picked;
+      if (names.indexOf(name) !== index) {
+        return;
+      }
+      mineChanged = !sameDayValues(current.values[name], base.values[name]);
+      theirsChanged = !sameDayValues(theirs.values[name], base.values[name]);
+      picked = !mineChanged || (theirsChanged && choice === "theirs") ? theirs.values[name] : current.values[name];
+      (picked || []).forEach(function (value) {
+        merged.push([name, value]);
+      });
+    });
+
+    restoreDayFormEntries(form, merged);
+    // What the server holds now outranks every answer still on its way.
+    acceptDaySaveSequence(form, nextDaySaveSequence(form));
+    setDayFormBase(form, freshEntries, dashboardRenderIsEmpty(freshForm));
+    clearDashboardSaveNotice(form);
+    return changedDayFieldNames(dashboardFormEntries(form), freshEntries).length > 0;
+  }
+
+  // The refusal of a conflict choice's read when the session is another
+  // account's, or null for any other answer. The read asks as htmx does, so the
+  // refusal is the status fragment, its key in data-flash-key; the JSON
+  // envelope the same refusal takes without HX-Request (the header refresh's)
+  // is read as well.
+  function daySaveConflictAccountRefusal(body) {
+    var parsed = parseServerStatusError(String(body || ""));
+    if (parsed && parsed.key === OPEN_ACCOUNT_CHANGED_NOTICE_KEY) {
+      return { text: String(parsed.text || "").trim() };
+    }
+    return dashboardRefusalIsAccountChange(body) ? { text: "" } : null;
+  }
+
+  function resolveDaySaveConflict(form, choice) {
+    var url = String(form.getAttribute("data-day-conflict-refresh-url") || "").trim();
+    var selector = isDashboardSaveForm(form) ? "[data-dashboard-save-form]" : "[data-day-editor-form]";
+    var headers = dashboardRequestHeaders(form);
+
+    if (!url || typeof window.fetch !== "function" || typeof window.DOMParser !== "function") {
+      return Promise.resolve(false);
+    }
+    delete headers["Content-Type"];
+    headers.Accept = "text/html";
+
+    return window.fetch(url, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: headers
+    }).then(function (response) {
+      if (response.ok) {
+        return response.text().then(function (text) {
+          return { text: text, refusal: null };
+        });
+      }
+      if (response.status === 409 && typeof response.text === "function") {
+        return response.text().then(function (body) {
+          return { text: "", refusal: daySaveConflictAccountRefusal(body) };
+        });
+      }
+      return { text: "", refusal: null };
+    }).then(function (answer) {
+      var text = answer.text;
+      var fresh;
+      var unsaved;
+      // Another account holds the session now, and the server sent none of its
+      // day: no choice can be applied, and a retry would be refused too.
+      if (answer.refusal) {
+        noteDashboardRefreshAccountChanged(form, answer.refusal.text);
+        return false;
+      }
+      fresh = text ? new window.DOMParser().parseFromString(text, "text/html").querySelector(selector) : null;
+      // The day the page shows is the day the answer is about: a page left
+      // open past midnight reads another day's form, and nothing is merged.
+      if (!fresh || fresh.getAttribute("hx-put") !== form.getAttribute("hx-put")) {
+        renderDaySaveUnreachable(form);
+        return false;
+      }
+      unsaved = applyDaySaveConflictChoice(form, fresh, choice);
+      if (isDashboardSaveForm(form)) {
+        form.__ovumcyAutosaveUndo = null;
+        if (unsaved) {
+          return retryDashboardAutosave(form);
+        }
+        clearDashboardAutosaveTimers(form);
+        delete form.dataset.autosaveDirty;
+        form.__ovumcyAutosaveFailed = false;
+        setDashboardAutosaveIndicator(form, "idle");
+        return true;
+      }
+      // The calendar saves on an explicit press: keeping one's own version is
+      // that press, repeated against the new base; taking theirs leaves any
+      // other change in the form for the owner's own Save.
+      if (choice === "mine" && unsaved) {
+        retryDaySave(form);
+      }
+      return true;
+    }).catch(function () {
+      renderDaySaveUnreachable(form);
+      return false;
+    });
+  }
+
+  window.__ovumcyResolveDaySaveConflict = resolveDaySaveConflict;
+
+  function bindDaySaveUnloadGuard() {
+    if (!document.body || document.body.dataset.daySaveUnloadGuardBound === "1") {
+      return;
+    }
+    document.body.dataset.daySaveUnloadGuardBound = "1";
+
+    document.body.addEventListener("htmx:configRequest", convertDaySaveToPatch);
+    document.body.addEventListener("htmx:beforeSend", rememberDaySaveInFlight);
+    document.body.addEventListener("htmx:afterRequest", promoteDaySaveBase);
+    document.body.addEventListener("htmx:afterRequest", forgetDaySaveInFlight);
+    // Decides the prompt, sends nothing: the owner may yet stay.
+    window.addEventListener("beforeunload", function (event) {
+      var forms = daySaveFormsOwnedByUnloadGuard();
+      for (var index = 0; index < forms.length; index++) {
+        if (forms[index].__ovumcyDaySaveInFlight) {
+          warnBeforeLeavingDuringSave(event);
+          return;
+        }
+      }
+    });
+    window.addEventListener("pagehide", function () {
+      var forms = daySaveFormsOwnedByUnloadGuard();
+      for (var index = 0; index < forms.length; index++) {
+        resendDaySaveOnPageHide(forms[index]);
+      }
+    });
+  }
+
+  function bindDashboardEditors() {
+    var roots = document.querySelectorAll("[data-dashboard-editor]");
+    for (var index = 0; index < roots.length; index++) {
+      var root = roots[index];
+      var form = root.querySelector("[data-dashboard-save-form]");
+      if (root.dataset.dashboardEditorBound !== "1") {
+        root.dataset.dashboardEditorBound = "1";
+
+        root.addEventListener("change", function (event) {
+          var currentForm = this.querySelector("[data-dashboard-save-form]");
+          var periodToggle = event.target && event.target.matches && event.target.matches("[data-period-toggle]") ? event.target : null;
+          if (periodToggle || (event.target && (event.target.name === "symptom_ids" || event.target.name === "mood"))) {
+            syncPeriodToggleState(this);
+          }
+          if (periodToggle && periodToggle.checked) {
+            maybeAcknowledgePeriodTip(this);
+          }
+          if (currentForm && event.target && event.target.name !== "csrf_token") {
+            markDashboardAutosaveDirty(currentForm);
+          }
+        });
+
+        root.addEventListener("input", function (event) {
+          var currentForm = this.querySelector("[data-dashboard-save-form]");
+          if (event.target && event.target.matches && event.target.matches("[data-dashboard-notes]")) {
+            syncPeriodToggleState(this);
+            syncNoteDisclosure(this);
+          }
+          if (currentForm && event.target && event.target.name !== "csrf_token") {
+            markDashboardAutosaveDirty(currentForm);
+          }
+        });
+
+        root.addEventListener("click", function (event) {
+          var cycleStartButton = closestFromEvent(event, "[data-dashboard-cycle-start-button]");
+          var undoButton = closestFromEvent(event, "[data-dashboard-autosave-undo]");
+          if (undoButton && this.contains(undoButton)) {
+            event.preventDefault();
+            runDashboardUndo(this.querySelector("[data-dashboard-save-form]"));
+            return;
+          }
+          if (cycleStartButton && this.contains(cycleStartButton)) {
+            maybeAcknowledgePeriodTip(cycleStartButton.form || this);
+          }
+        });
+
+        if (form) {
+          form.addEventListener("submit", function () {
+            clearDashboardAutosaveTimers(this);
+          });
+        }
+
+        // Reaching for a field is the last moment the page can move to the
+        // new day before something is typed into the old one.
+        root.addEventListener("focusin", function () {
+          reloadDashboardOnNewDay();
+        });
+        // A field already focused before midnight gets no focusin: the first
+        // keystroke after it is held back and the page moves instead.
+        root.addEventListener("beforeinput", function (event) {
+          if (reloadDashboardOnNewDay()) {
+            event.preventDefault();
+          }
+        });
+      }
+
+      bindNoteDisclosures(root);
+      bindAutosizeNoteFields(root);
+      revealOnceTips(root);
+      syncPeriodToggleState(root);
+      syncNoteDisclosure(root);
+      captureDashboardPersistedState(form);
+      setDashboardAutosaveIndicator(form, "idle");
+    }
+
+    if (roots.length > 0) {
+      bindDashboardDayRollover();
+    }
+    bindDashboardAutosaveBeforeUnload();
+  }
+
+  function syncDayEditorForm(form) {
+    var periodToggle = form.querySelector("[data-period-toggle]");
+    var isPeriod = !!(periodToggle && periodToggle.checked);
+    syncPeriodFieldsets(form, isPeriod);
+    syncPeriodToggleLabels(form, isPeriod);
+    syncNoteDisclosure(form);
+  }
+
+  function bindDayEditorForms() {
+    var forms = document.querySelectorAll("[data-day-editor-form]");
+    for (var index = 0; index < forms.length; index++) {
+      var form = forms[index];
+      if (form.dataset.dayEditorBound !== "1") {
+        form.dataset.dayEditorBound = "1";
+
+        form.addEventListener("change", function (event) {
+          if (!event.target || !event.target.matches || !event.target.matches("[data-period-toggle]")) {
+            return;
+          }
+
+          if (event.target.checked) {
+            maybeAcknowledgePeriodTip(this);
+          }
+          syncDayEditorForm(this);
+        });
+
+        form.addEventListener("click", function (event) {
+          var cycleStartButton = closestFromEvent(event, "[data-day-cycle-start-button]");
+          if (!cycleStartButton || !this.contains(cycleStartButton)) {
+            return;
+          }
+          maybeAcknowledgePeriodTip(cycleStartButton.form || this);
+        });
+      }
+
+      bindNoteDisclosures(form);
+      bindAutosizeNoteFields(form);
+      revealOnceTips(form);
+      syncDayEditorForm(form);
+      // What the editor was rendered with is the base its first save states.
+      dayFormBaseEntries(form);
+    }
+
+    bindDaySaveUnloadGuard();
+  }
+

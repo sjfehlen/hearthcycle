@@ -1,0 +1,461 @@
+package services
+
+import (
+	"context"
+	"crypto/subtle"
+	"strings"
+	"time"
+
+	"github.com/sjfehlen/hearthcycle/internal/models"
+)
+
+// The egress ledger: one owner-scoped account of every path by which anything
+// about an owner can leave this instance, and of what each path can PROVE.
+//
+// The organizing rule is that a rendered state is a proposition whose falsifier
+// the code can detect. "Active" is not such a proposition for a calendar feed:
+// the verifier plaintext is never stored and its MAC cannot be recomputed, so a
+// selector proves a row exists and nothing else — after a SECRET_KEY rotation
+// the row still has a selector and the issued link no longer resolves. Nor is a
+// claim watermark a delivery time: it is a cycle anchor written BEFORE the POST
+// and restored when the POST fails. Every field below is chosen so that the
+// sentence it drives can be shown wrong by something the instance observes.
+//
+// What is deliberately absent is as load-bearing as what is here. There is no
+// count, no "in use" and no rotation history for the .ics feed: polls are
+// unaudited on purpose, and adding a field here beyond the one exception below
+// is how that decision would be reversed by accident. The one exception is
+// LastPolledOn (migration 040, WEB-46): the owner's calendar day of the most
+// recent successful, token-verified poll, coarsened to day granularity with no
+// IP, no user agent and no per-request row — an owner-facing signal, not a
+// per-request log. There is no "revoked" either — revoke,
+// the restore fence, the rotation sentinel and a recovery-code regeneration all
+// clear the same three columns, so "revoked" is indistinguishable from "never
+// created" and would be a sentence with no falsifier.
+
+// EgressWebhookState is the webhook path's single mutually exclusive state.
+type EgressWebhookState string
+
+const (
+	// EgressWebhookNotConfigured — no endpoint ciphertext is stored.
+	EgressWebhookNotConfigured EgressWebhookState = "not_configured"
+	// EgressWebhookUnreadable — an endpoint is stored and this instance cannot
+	// open it. Evaluated BEFORE any toggle: a row whose ciphertext no longer
+	// opens cannot deliver whatever its flags say, and ordering the toggles first
+	// is how a broken key would stay invisible behind "delivery is off".
+	EgressWebhookUnreadable EgressWebhookState = "unreadable"
+	// EgressWebhookUnusable — the ciphertext opened and names no host. Distinct
+	// from unreadable on purpose: one is a key problem, the other a stored-value
+	// problem, and the owner's next action differs.
+	EgressWebhookUnusable EgressWebhookState = "unusable"
+	// EgressWebhookOutboundDisabled — the endpoint is readable but this instance
+	// runs no delivery pass, so nothing will leave by this path whatever the
+	// row says. REMINDER_SCHEDULER_ENABLED ships off, so this is the default
+	// instance's honest answer.
+	EgressWebhookOutboundDisabled EgressWebhookState = "outbound_disabled"
+	// EgressWebhookStoredOff — delivery is switched off for this owner.
+	EgressWebhookStoredOff EgressWebhookState = "stored_off"
+	// EgressWebhookStoredNoKinds — delivery is on and no reminder kind is opted
+	// into, which the delivery predicate reads per kind: nothing is due, ever.
+	EgressWebhookStoredNoKinds EgressWebhookState = "stored_no_kinds"
+	// EgressWebhookArmed — a readable endpoint, delivery on, at least one kind
+	// opted in. It names no kind: the state is reached with ONE flag set and the
+	// claim predicate pins the opt-ins per kind, so a state that named both would
+	// be false for half the rows that reach it.
+	EgressWebhookArmed EgressWebhookState = "armed"
+)
+
+// EgressWebhookStates enumerates the webhook states in evaluation order. It is
+// the order itself, not a list of names: a renderer or a test that walks it
+// walks the precedence the state machine applies.
+var EgressWebhookStates = []EgressWebhookState{
+	EgressWebhookNotConfigured,
+	EgressWebhookUnreadable,
+	EgressWebhookUnusable,
+	EgressWebhookOutboundDisabled,
+	EgressWebhookStoredOff,
+	EgressWebhookStoredNoKinds,
+	EgressWebhookArmed,
+}
+
+// EgressFeedState is the .ics feed path's single mutually exclusive state.
+//
+// None of these says the link works. The three "issued" states differ only in
+// what the row's recorded key epoch permits saying, which is the whole of what
+// is knowable: a stamp equal to the running epoch means the link was minted
+// under the key this instance still holds, so whoever holds it can still be cut
+// off by revoking it here.
+type EgressFeedState string
+
+const (
+	// EgressFeedUnknown — the row could not be read, or this instance could not
+	// derive its own key epoch. Not the same as "none": answering "no feed" from
+	// a read that never saw the row invites the owner to mint a second link
+	// beside one that still works.
+	EgressFeedUnknown EgressFeedState = "unknown"
+	// EgressFeedNone — no selector is stored.
+	EgressFeedNone EgressFeedState = "none"
+	// EgressFeedIssuedBeforeRecorded — a link exists, minted before the epoch was
+	// recorded (the column is not backfilled). Nothing can be said about which
+	// key it was minted under.
+	EgressFeedIssuedBeforeRecorded EgressFeedState = "issued_before_recorded"
+	// EgressFeedIssuedPreviousKey — a link exists and was minted under a key this
+	// instance no longer runs.
+	EgressFeedIssuedPreviousKey EgressFeedState = "issued_previous_key"
+	// EgressFeedIssuedCurrentKey — a link exists, minted under the running key.
+	// The only state in which the ledger says the link can still be withdrawn
+	// here.
+	EgressFeedIssuedCurrentKey EgressFeedState = "issued_current_key"
+)
+
+// EgressFeedStates enumerates the feed states in evaluation order.
+var EgressFeedStates = []EgressFeedState{
+	EgressFeedUnknown,
+	EgressFeedNone,
+	EgressFeedIssuedBeforeRecorded,
+	EgressFeedIssuedPreviousKey,
+	EgressFeedIssuedCurrentKey,
+}
+
+// EgressSectionState is the section heading's own state. It is a full automaton
+// over the two paths rather than a summary of either, because the combination
+// both paths quiet — an endpoint saved but switched off, no feed — is the
+// ordinary configuration and belonged to neither path's states.
+type EgressSectionState string
+
+const (
+	// EgressSectionNeedsAttention dominates: something is stored that cannot do
+	// what it looks like it does.
+	EgressSectionNeedsAttention EgressSectionState = "needs_attention"
+	// EgressSectionPathsEnabled — at least one path can carry something out.
+	EgressSectionPathsEnabled EgressSectionState = "paths_enabled"
+	// EgressSectionNoPathEnabled — nothing leaves by either path.
+	EgressSectionNoPathEnabled EgressSectionState = "no_path_enabled"
+)
+
+// EgressSectionStates enumerates the heading states in precedence order.
+var EgressSectionStates = []EgressSectionState{
+	EgressSectionNeedsAttention,
+	EgressSectionPathsEnabled,
+	EgressSectionNoPathEnabled,
+}
+
+// EgressPayloadField names one field a path carries off the instance. The
+// ledger lists them because "nothing leaves" is a claim about CONTENT, and a
+// surface that enumerates the pipes while staying silent about what runs through
+// them answers a weaker question than the one an owner asked.
+type EgressPayloadField string
+
+// WebhookPayloadFields lists what a webhook reminder carries, by its wire name.
+// It is pinned against WebhookPayload itself, so a field added to or removed
+// from that struct fails the suite rather than quietly changing what leaves
+// while the page keeps describing the old shape.
+//
+// event_date is a PREDICTED date and disclaimer is the medical-safety sentence:
+// both are payload, not decoration, and are named here as things that leave.
+// event_date_end leaves only with a range, and is listed because it can leave.
+func WebhookPayloadFields() []EgressPayloadField {
+	return []EgressPayloadField{
+		"title",
+		"message",
+		"disclaimer",
+		"type",
+		"event_date",
+		"event_date_end",
+		"lead_days",
+	}
+}
+
+// CalendarFeedPayloadFields lists the iCalendar properties one feed event
+// carries. It is pinned against a rendered feed rather than against a struct,
+// because the builder writes properties directly.
+//
+// uid is listed for the same reason event_date is listed above: it is built from
+// the reminder kind and its date, so the kind leaves in it even though the
+// summary is deliberately neutral.
+func CalendarFeedPayloadFields() []EgressPayloadField {
+	return []EgressPayloadField{
+		"uid",
+		"dtstamp",
+		"dtstart",
+		"dtend",
+		"summary",
+		"description",
+		"transp",
+	}
+}
+
+// EgressWebhookLedger is the webhook path's rendered account. The three stored
+// toggles ride it rather than the page's unconditional view data: they are this
+// owner's delivery configuration, and a session that is not the owner must
+// receive their ABSENCE, not a false reading of them.
+type EgressWebhookLedger struct {
+	State           EgressWebhookState
+	Enabled         bool
+	NotifyPeriod    bool
+	NotifyOvulation bool
+	// Host is at most a hostname, and only in a state that opened the ciphertext.
+	Host string
+	// LastDeliveredAt is the ONLY delivery evidence, and it comes only from
+	// webhook_last_delivered_at, written after a 2xx. It is suppressed in every
+	// state that cannot vouch for the endpoint it would describe.
+	LastDeliveredAt *time.Time
+	PayloadFields   []EgressPayloadField
+}
+
+// EgressFeedLedger is the .ics path's rendered account.
+type EgressFeedLedger struct {
+	State EgressFeedState
+	// RevealedAt marks the one-time reveal as CONSUMED. It is not a fetch, not a
+	// display, and not a count: the server observes a claim being spent and
+	// nothing about whether the link was ever opened.
+	RevealedAt *time.Time
+	// LastPolledOn is the owner's calendar day of the most recent successful,
+	// token-verified poll (migration 040, WEB-46) — the one deliberate exception
+	// to "polls are unaudited" the comment above names.
+	LastPolledOn  *time.Time
+	PayloadFields []EgressPayloadField
+}
+
+// EgressLedger is the whole owner-scoped account. It is built only for an owner
+// and reaches the view layer only through a gated optional block, so a session
+// that is not the row's owner receives no field of it at all — not a false one.
+type EgressLedger struct {
+	Section EgressSectionState
+	Webhook EgressWebhookLedger
+	Feed    EgressFeedLedger
+}
+
+// EgressLedgerWebhookDisplayBuilder is the readability seam. It exists so the
+// ledger never holds the secret key and never sees a decrypt error's text.
+type EgressLedgerWebhookDisplayBuilder interface {
+	BuildWebhookURLDisplay(userID uint, encryptedURL string) WebhookURLDisplay
+}
+
+// EgressLedgerFeedStatusBuilder is the feed seam. It returns no token, no
+// selector and no URL.
+type EgressLedgerFeedStatusBuilder interface {
+	BuildFeedStatus(ctx context.Context, userID uint) CalendarFeedStatus
+}
+
+// EgressLedgerService assembles the ledger. outboundDeliveryEnabled is a domain
+// fact — "this instance runs a delivery pass" — resolved once at composition
+// time from the runtime configuration, so no handler and no template ever reads
+// configuration for itself.
+type EgressLedgerService struct {
+	webhook                 EgressLedgerWebhookDisplayBuilder
+	feed                    EgressLedgerFeedStatusBuilder
+	outboundDeliveryEnabled bool
+}
+
+// NewEgressLedgerService wires the ledger.
+func NewEgressLedgerService(webhook EgressLedgerWebhookDisplayBuilder, feed EgressLedgerFeedStatusBuilder, outboundDeliveryEnabled bool) *EgressLedgerService {
+	return &EgressLedgerService{webhook: webhook, feed: feed, outboundDeliveryEnabled: outboundDeliveryEnabled}
+}
+
+// EgressLedgerInput is exactly what the ledger may see of an owner's row, and it
+// is a struct rather than models.User for the reason the whole surface exists:
+// the two claim watermarks are not delivery evidence, and the argument that they
+// never reach the view is stronger when they never reach the frame. A guard over
+// identifiers catches them being NAMED here; this makes them unavailable, so the
+// mistake is a compile error rather than a review finding.
+//
+// EncryptedWebhookURL is ciphertext and is opened only behind the readability
+// seam: the ledger holds no key and sees no decrypt error's text.
+type EgressLedgerInput struct {
+	UserID              uint
+	EncryptedWebhookURL string
+	WebhookEnabled      bool
+	NotifyPeriod        bool
+	NotifyOvulation     bool
+	LastDeliveredAt     *time.Time
+}
+
+// EgressLedgerInputFromUser narrows a loaded row to what the ledger reads. It is
+// the one place a models.User and the ledger meet, and it copies six fields by
+// name — a seventh cannot arrive by widening a struct somewhere else.
+func EgressLedgerInputFromUser(user models.User) EgressLedgerInput {
+	return EgressLedgerInput{
+		UserID:              user.ID,
+		EncryptedWebhookURL: user.WebhookURL,
+		WebhookEnabled:      user.WebhookEnabled,
+		NotifyPeriod:        user.WebhookNotifyPeriod,
+		NotifyOvulation:     user.WebhookNotifyOvulation,
+		LastDeliveredAt:     user.WebhookLastDeliveredAt,
+	}
+}
+
+// BuildEgressLedger derives the ledger for one owner. row carries the webhook
+// columns already loaded by the settings projection; the feed half is read
+// through its own seam, which is where a load failure becomes "unknown".
+func (service *EgressLedgerService) BuildEgressLedger(ctx context.Context, row EgressLedgerInput) EgressLedger {
+	display := service.webhook.BuildWebhookURLDisplay(row.UserID, row.EncryptedWebhookURL)
+	intrinsicState := resolveIntrinsicWebhookState(row, display)
+	webhookState := service.applyOutboundDeliveryOverlay(intrinsicState)
+
+	feedStatus := service.feed.BuildFeedStatus(ctx, row.UserID)
+	feedState := resolveFeedState(feedStatus)
+
+	return EgressLedger{
+		Section: resolveEgressSectionState(intrinsicState, feedState),
+		Webhook: EgressWebhookLedger{
+			State:           webhookState,
+			Enabled:         row.WebhookEnabled,
+			NotifyPeriod:    row.NotifyPeriod,
+			NotifyOvulation: row.NotifyOvulation,
+			Host:            webhookHostForState(webhookState, display),
+			LastDeliveredAt: deliveryEvidenceForState(webhookState, row.LastDeliveredAt),
+			PayloadFields:   WebhookPayloadFields(),
+		},
+		Feed: EgressFeedLedger{
+			State:         feedState,
+			RevealedAt:    revealEvidenceForState(feedState, feedStatus.RevealedAt),
+			LastPolledOn:  pollEvidenceForState(feedState, feedStatus.LastPolledOn),
+			PayloadFields: CalendarFeedPayloadFields(),
+		},
+	}
+}
+
+// resolveIntrinsicWebhookState answers what THIS ROW is, in the one order the
+// states may be evaluated in: readability before every toggle, so a row whose
+// ciphertext no longer opens reports the key problem instead of hiding it behind
+// a flag that cannot matter.
+//
+// It deliberately knows nothing about whether this instance runs a delivery
+// pass. That is an instance-wide fact, laid over the answer below, and keeping
+// it out of here is what leaves exactly ONE place that decides whether a row is
+// armed -- the heading needs that judgement too, and a second predicate spelling
+// it out again is the same rule written twice.
+func resolveIntrinsicWebhookState(row EgressLedgerInput, display WebhookURLDisplay) EgressWebhookState {
+	switch {
+	case display.Readability == WebhookURLAbsent:
+		return EgressWebhookNotConfigured
+	case display.Readability == WebhookURLUnreadable:
+		return EgressWebhookUnreadable
+	case strings.TrimSpace(display.Host) == "":
+		return EgressWebhookUnusable
+	case !row.WebhookEnabled:
+		return EgressWebhookStoredOff
+	case !row.NotifyPeriod && !row.NotifyOvulation:
+		return EgressWebhookStoredNoKinds
+	default:
+		return EgressWebhookArmed
+	}
+}
+
+// applyOutboundDeliveryOverlay lays the instance-wide fact over the row's own
+// state, which is what this path's rendered precedence means: an instance that
+// runs no delivery pass says so rather than reporting per-owner toggles that
+// cannot take effect.
+//
+// It covers exactly the three states that ARE delivery configuration.
+// not_configured, unreadable and unusable outrank it because they are facts
+// about the stored row that no instance setting explains away, and a broken key
+// reported as "delivery is switched off" is how one would stay invisible.
+func (service *EgressLedgerService) applyOutboundDeliveryOverlay(intrinsic EgressWebhookState) EgressWebhookState {
+	if service.outboundDeliveryEnabled {
+		return intrinsic
+	}
+	switch intrinsic {
+	case EgressWebhookStoredOff, EgressWebhookStoredNoKinds, EgressWebhookArmed:
+		return EgressWebhookOutboundDisabled
+	}
+	return intrinsic
+}
+
+// resolveFeedState answers only what the recorded epoch permits. An instance
+// that cannot derive its own epoch says "unknown" rather than reporting a
+// mismatch it did not measure.
+func resolveFeedState(status CalendarFeedStatus) EgressFeedState {
+	switch {
+	case !status.Known:
+		return EgressFeedUnknown
+	case !status.Configured:
+		return EgressFeedNone
+	case status.CurrentKeyEpoch == "":
+		return EgressFeedUnknown
+	case status.KeyEpoch == "":
+		return EgressFeedIssuedBeforeRecorded
+	case subtle.ConstantTimeCompare([]byte(status.KeyEpoch), []byte(status.CurrentKeyEpoch)) != 1:
+		return EgressFeedIssuedPreviousKey
+	default:
+		return EgressFeedIssuedCurrentKey
+	}
+}
+
+// resolveEgressSectionState is the heading automaton, and it reads the INTRINSIC
+// webhook state on purpose. needs_attention dominates so a working path never
+// masks a broken one.
+//
+// Asking the intrinsic state whether it is armed is the whole of what the
+// heading has to know about this path. The rendered state cannot answer it on a
+// default instance: outbound_disabled collapses stored_off, stored_no_kinds and
+// armed into one word, and the heading needs them apart, because "this PROCESS
+// runs no reminder pass" is not "nothing can reach the endpoint" -- the operator
+// CLI delivers from cron on exactly the instances that ship the scheduler off.
+// So the heading errs toward warning for an armed row, and must not for a row
+// the owner switched off, which on that instance wears the same rendered state.
+func resolveEgressSectionState(webhook EgressWebhookState, feed EgressFeedState) EgressSectionState {
+	switch webhook {
+	case EgressWebhookUnreadable, EgressWebhookUnusable:
+		return EgressSectionNeedsAttention
+	}
+	switch feed {
+	case EgressFeedUnknown, EgressFeedIssuedPreviousKey:
+		return EgressSectionNeedsAttention
+	}
+	if webhook == EgressWebhookArmed {
+		return EgressSectionPathsEnabled
+	}
+	switch feed {
+	case EgressFeedIssuedCurrentKey, EgressFeedIssuedBeforeRecorded:
+		return EgressSectionPathsEnabled
+	}
+	return EgressSectionNoPathEnabled
+}
+
+// webhookHostForState surfaces a host only where one was actually derived.
+func webhookHostForState(state EgressWebhookState, display WebhookURLDisplay) string {
+	if state == EgressWebhookNotConfigured || state == EgressWebhookUnreadable {
+		return ""
+	}
+	return display.Host
+}
+
+// deliveryEvidenceForState suppresses the delivery mark in every state that
+// cannot vouch for the endpoint the mark describes.
+//
+// The suppression is not cosmetic. The clearing rule fires on a SAVE, so a row
+// whose ciphertext stopped opening — a rotated key, never re-saved — still holds
+// the mark from the last delivery under the old key. Rendered unconditionally it
+// would read "the last delivery was accepted on <date>" directly beneath "this
+// instance can no longer open that endpoint".
+func deliveryEvidenceForState(state EgressWebhookState, deliveredAt *time.Time) *time.Time {
+	switch state {
+	case EgressWebhookNotConfigured, EgressWebhookUnreadable, EgressWebhookUnusable, EgressWebhookOutboundDisabled:
+		return nil
+	}
+	return deliveredAt
+}
+
+// revealEvidenceForState suppresses the reveal mark where there is no link for
+// it to be about.
+func revealEvidenceForState(state EgressFeedState, revealedAt *time.Time) *time.Time {
+	if state == EgressFeedUnknown || state == EgressFeedNone {
+		return nil
+	}
+	return revealedAt
+}
+
+// pollEvidenceForState suppresses the last-polled mark where there is no link
+// for it to be about, on the same two states revealEvidenceForState suppresses
+// on: a mark rendered for an unread row or an absent link would be a date about
+// nothing. It is not suppressed for EgressFeedIssuedPreviousKey, exactly as the
+// reveal mark is not — a poll recorded under a since-rotated key is still true
+// history about a link that existed, not a claim about the current one.
+func pollEvidenceForState(state EgressFeedState, lastPolledOn *time.Time) *time.Time {
+	if state == EgressFeedUnknown || state == EgressFeedNone {
+		return nil
+	}
+	return lastPolledOn
+}

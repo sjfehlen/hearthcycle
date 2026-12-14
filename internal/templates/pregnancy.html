@@ -1,0 +1,56 @@
+{{define "content"}}
+<section class="space-y-4" data-pregnancy-page>
+  <div>
+    <h1 class="journal-title" data-title-key="nav.pregnancy">{{t .Messages "nav.pregnancy"}}</h1>
+    <p class="journal-muted mt-1 text-sm">{{t .Messages "pregnancy.page.subtitle"}}</p>
+  </div>
+
+  <div class="card dashboard-hero dashboard-pregnancy">
+    <div class="dashboard-hero-ring">
+      <p class="dashboard-hero-number">{{.Pregnancy.Weeks}}<span class="dashboard-pregnancy-weeks-unit">{{t .Messages "pregnancy.weeks_short"}}</span>{{if gt .Pregnancy.DaysIntoWeek 0}} {{.Pregnancy.DaysIntoWeek}}<span class="dashboard-pregnancy-weeks-unit">{{t .Messages "pregnancy.days_short"}}</span>{{end}}</p>
+      <p class="dashboard-hero-unit">{{printf (t .Messages "pregnancy.trimester") .Pregnancy.Trimester}}</p>
+      <progress class="dashboard-pregnancy-progress" max="100" value="{{.Pregnancy.ProgressPercent}}" aria-label="{{printf (t .Messages "pregnancy.progress") .Pregnancy.ProgressPercent}}">{{.Pregnancy.ProgressPercent}}%</progress>
+      <p class="dashboard-hero-sentence">{{if .Pregnancy.Overdue}}{{printf (t .Messages "pregnancy.overdue") (formatLocalizedDate .Lang .Pregnancy.DueDate "display")}}{{else if eq .Pregnancy.DaysUntilDue 0}}{{t .Messages "pregnancy.due_today"}}{{else}}{{printf (tn .Messages .Lang "pregnancy.days_until_due" .Pregnancy.DaysUntilDue) .Pregnancy.DaysUntilDue}} · {{formatLocalizedDate .Lang .Pregnancy.DueDate "display"}}{{end}}</p>
+      <a href="/settings#settings-pregnancy" class="dashboard-hero-action">{{t .Messages "pregnancy.manage"}}</a>
+    </div>
+  </div>
+
+  <div class="card space-y-2">
+    <h2 class="journal-subtitle">{{t .Messages "pregnancy.page.journal_title"}}</h2>
+    {{if .PregnancyPage.Summary.DaysLogged}}
+    <p class="field-label">{{printf (t .Messages "pregnancy.page.days_logged") .PregnancyPage.Summary.DaysLogged}}</p>
+    {{if .PregnancyPage.Summary.MoodDays}}<p class="field-label">{{printf (t .Messages "pregnancy.page.mood_average") .PregnancyPage.Summary.MoodAverageText}}</p>{{end}}
+    {{else}}
+    <p class="text-sm journal-muted" data-pregnancy-journal-empty>{{t .Messages "pregnancy.page.journal_empty"}}</p>
+    {{end}}
+  </div>
+
+  <div class="space-y-2">
+    <h2 class="journal-subtitle">{{t .Messages "pregnancy.page.timeline_title"}}</h2>
+    <ol class="space-y-2" data-pregnancy-timeline>
+      {{range .PregnancyPage.Weeks}}
+      <li class="card-quiet space-y-1" data-pregnancy-week="{{.Week}}" data-pregnancy-week-state="{{.State}}"{{if eq .State "current"}} aria-current="step"{{end}}>
+        <p class="field-label">
+          {{printf (t $.Messages "pregnancy.page.week_label") .Week}}
+          {{if eq .State "current"}}· {{t $.Messages "pregnancy.page.week_current"}}{{end}}
+          · {{printf (t $.Messages "pregnancy.size_label") (t $.Messages .FruitKey)}} · {{printf (t $.Messages .Length.UnitKey) .Length.Value}}
+        </p>
+        {{if ne .State "upcoming"}}
+        <p class="text-sm journal-muted">
+          {{printf (t $.Messages "pregnancy.page.days_logged") .DaysLogged}}{{if .MoodDays}} · {{printf (t $.Messages "pregnancy.page.mood_average") .MoodAverageText}}{{end}}
+        </p>
+        {{if .MoodDays}}<progress class="dashboard-pregnancy-progress" max="5" value="{{.MoodAverage}}" aria-label="{{printf (t $.Messages "pregnancy.page.mood_average") .MoodAverageText}}">{{.MoodAverageText}}</progress>{{end}}
+        {{end}}
+        <p class="text-sm">{{t $.Messages .DevKey}}</p>
+        {{if .MilestoneKeys}}
+        <ul class="list-disc pl-5 text-sm">
+          {{range .MilestoneKeys}}<li>{{t $.Messages .}}</li>{{end}}
+        </ul>
+        {{end}}
+      </li>
+      {{end}}
+    </ol>
+    <p class="journal-muted text-xs">{{t .Messages "pregnancy.week_disclaimer"}}</p>
+  </div>
+</section>
+{{end}}
