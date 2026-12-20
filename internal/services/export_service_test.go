@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -619,12 +620,11 @@ func assertExportCSVTrackingColumns(t *testing.T, columns []string, indexByHeade
 	}
 	// Append-only stability contract: the two new tracking columns must remain the
 	// final two headers, after Pregnancy test (docs/export.md "Stability").
+	// The ovulation and period-end columns were appended after them.
 	headers := ExportCSVHeaders()
-	if got := headers[len(headers)-2]; got != "Cycle start" {
-		t.Fatalf("expected second-to-last header to be Cycle start, got %q", got)
-	}
-	if got := headers[len(headers)-1]; got != "Uncertain" {
-		t.Fatalf("expected last header to be Uncertain, got %q", got)
+	want := []string{"Cycle start", "Uncertain", "Ovulation test", "Ovulation", "Period end"}
+	if got := headers[len(headers)-len(want):]; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("expected the final headers %v, got %v", want, got)
 	}
 }
 

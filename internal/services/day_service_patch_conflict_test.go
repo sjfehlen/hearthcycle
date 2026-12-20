@@ -53,6 +53,14 @@ var dayFieldConflictCases = map[string]dayFieldConflictCase{
 		base:    func(in *DayEntryInput) { in.PregnancyTest = models.PregnancyTestNone },
 		written: func(in *DayEntryInput) { in.PregnancyTest = models.PregnancyTestPositive },
 	},
+	"OvulationTest": {
+		base:    func(in *DayEntryInput) { in.OvulationTest = models.OvulationTestNegative },
+		written: func(in *DayEntryInput) { in.OvulationTest = models.OvulationTestPeak },
+	},
+	"Ovulation": {
+		base:    func(in *DayEntryInput) { in.Ovulation = false },
+		written: func(in *DayEntryInput) { in.Ovulation = false },
+	},
 	"CycleFactorKeys": {
 		base:    func(in *DayEntryInput) { in.CycleFactorKeys = []string{} },
 		written: func(in *DayEntryInput) { in.CycleFactorKeys = []string{models.CycleFactorIllness} },

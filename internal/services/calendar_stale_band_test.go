@@ -232,8 +232,16 @@ var calendarStaleBandProjectionWords = map[string]struct {
 	"stale":   {reflect.TypeOf(DashboardCycleContext{}), "CycleDataStale"},
 }
 
+// calendarStaleBandRecordedOvulationFields are day-log fields that name
+// ovulation but hold what the owner RECORDED (an LH test result, their own
+// ovulation mark), not a projection.
+var calendarStaleBandRecordedOvulationFields = map[string]bool{"OvulationTest": true, "Ovulation": true, "ShowOvulation": true}
+
 func calendarStaleBandNamesProjection(t *testing.T, name string) bool {
 	t.Helper()
+	if calendarStaleBandRecordedOvulationFields[name] {
+		return false
+	}
 	lower := strings.ToLower(name)
 	for word, anchor := range calendarStaleBandProjectionWords {
 		if _, ok := anchor.model.FieldByName(anchor.field); !ok {

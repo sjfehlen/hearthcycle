@@ -64,6 +64,9 @@ func plainPageFormBackPath(c fiber.Ctx) (string, bool) {
 	if date, ok := strings.CutSuffix(rest, "/cycle-start"); ok {
 		return dayFormBackPath(c, date), true
 	}
+	if date, ok := strings.CutSuffix(rest, "/period-end"); ok {
+		return dayFormBackPath(c, date), true
+	}
 	if rest != "" && !strings.Contains(rest, "/") {
 		return dayFormBackPath(c, rest), true
 	}

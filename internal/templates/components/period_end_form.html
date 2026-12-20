@@ -19,16 +19,14 @@
   hx-post="/api/v1/days/{{.DateParam}}/period-end?source={{.Source}}"
 {{- end}}
   hx-target="{{.Target}}"
-  hx-swap="innerHTML"
-  data-period-end-form
-  data-period-end-date="{{.DateParam}}">
+  hx-swap="innerHTML">
   <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
   <input type="hidden" name="day_form_account" value="{{.DayFormAccount}}">
   {{- if .Active}}
   <input type="hidden" name="_method" value="DELETE">
-  <button type="submit" class="btn-secondary" data-period-end-button data-action-weight="secondary">{{t .Messages "dashboard.period_end_undo"}}</button>
+  <button type="submit" class="btn-secondary" data-action-weight="secondary">{{t .Messages "dashboard.period_end_undo"}}</button>
   {{- else}}
-  <button type="submit" class="btn-secondary" data-period-end-button data-action-weight="secondary">{{t .Messages "dashboard.period_end_mark"}}</button>
+  <button type="submit" class="btn-secondary" data-action-weight="secondary">{{t .Messages "dashboard.period_end_mark"}}</button>
   {{- end}}
 </form>
 {{end}}

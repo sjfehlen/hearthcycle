@@ -102,7 +102,7 @@ Date, Period, Flow, Mood rating, Sex activity, BBT (C), Cervical mucus,
 Cramps, Headache, Acne, Mood, Bloating, Fatigue, Breast tenderness,
 Back pain, Nausea, Spotting, Irritability, Insomnia, Food cravings,
 Diarrhea, Constipation, Swelling, Cycle factors, Other, Notes, Pregnancy test,
-Cycle start, Uncertain
+Cycle start, Uncertain, Ovulation test, Ovulation, Period end
 ```
 
 Cell semantics:
@@ -118,6 +118,7 @@ Cell semantics:
 - CSV-injection mitigation: `Cycle factors`, `Other`, and `Notes` are the only cells built from user-entered text. If such a cell (after stripping leading spaces) starts with `=`, `+`, `-`, `@`, or a tab/CR/LF, a leading `'` is prepended so spreadsheet apps do not interpret it as a formula.
 - `Pregnancy test` was introduced after the 1.1.1 layout and appended after the original columns so existing column positions stay stable, per the stability rule below.
 - `Cycle start` and `Uncertain` are `Yes`/`No`. They are the last two columns, appended after `Pregnancy test` so existing column positions stay stable, per the stability rule below. `Cycle start` marks the manually flagged start of a cycle; `Uncertain` marks a day the owner flagged as uncertain. Both are owner-only.
+- `Ovulation test` (`None`/`Negative`/`Positive`/`Peak`), `Ovulation` and `Period end` (`Yes`/`No`) follow them, appended the same way. The JSON export carries the same as `ovulation_test`, `ovulation` and `period_end`.
 - The owner's onboarding start (the JSON export's `last_period_start`, under the same range rule) is marked `Cycle start = Yes` on its row; when no day was logged on it, the file carries a bare row holding only the date and that mark.
 
 ## Summary Export

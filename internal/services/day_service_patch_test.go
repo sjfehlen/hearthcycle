@@ -28,6 +28,8 @@ func seedPatchCycleStartDay(t *testing.T, logs *dayLogRepositoryStub, day time.T
 		BBT:             new(36.55),
 		CervicalMucus:   models.CervicalMucusCreamy,
 		PregnancyTest:   models.PregnancyTestNegative,
+		OvulationTest:   models.OvulationTestPositive,
+		Ovulation:       true,
 		CycleFactorKeys: []string{models.CycleFactorStress},
 		SymptomIDs:      []uint{4},
 		Notes:           "keep me",

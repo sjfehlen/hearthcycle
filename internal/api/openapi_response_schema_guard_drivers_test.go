@@ -515,6 +515,18 @@ func openAPIResponseSchemaGuardTable() []openAPIResponseSchemaGuardEntry {
 			requireSchemaGuardStatus(t, "seed POST /api/v1/days/{date}/cycle-start", status, body, http.StatusOK)
 			return owner.send(t, http.MethodDelete, "/api/v1/days/"+schemaGuardDay(2)+"/cycle-start", nil)
 		}},
+		{operation: "POST /api/v1/days/{date}/period-end", drive: func(t *testing.T) (int, []byte) {
+			owner := newSchemaGuardOwner(t)
+			owner.seedDay(t, schemaGuardDay(3))
+			return owner.send(t, http.MethodPost, "/api/v1/days/"+schemaGuardDay(2)+"/period-end", nil)
+		}},
+		{operation: "DELETE /api/v1/days/{date}/period-end", drive: func(t *testing.T) (int, []byte) {
+			owner := newSchemaGuardOwner(t)
+			owner.seedDay(t, schemaGuardDay(3))
+			status, body := owner.send(t, http.MethodPost, "/api/v1/days/"+schemaGuardDay(2)+"/period-end", nil)
+			requireSchemaGuardStatus(t, "seed POST /api/v1/days/{date}/period-end", status, body, http.StatusOK)
+			return owner.send(t, http.MethodDelete, "/api/v1/days/"+schemaGuardDay(2)+"/period-end", nil)
+		}},
 		{operation: "GET /api/v1/cycles", drive: func(t *testing.T) (int, []byte) {
 			owner := newSchemaGuardOwner(t)
 			owner.seedDay(t, schemaGuardDay(40))

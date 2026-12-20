@@ -256,7 +256,10 @@ INSERT INTO %s (id, user_id, date) SELECT id, user_id, date FROM %s;`
   is_uncertain BOOLEAN NOT NULL DEFAULT 0,
   cycle_factor_keys TEXT NOT NULL DEFAULT '[]',
   pregnancy_test TEXT NOT NULL DEFAULT 'none',
-  changed_by TEXT NOT NULL DEFAULT ''
+  changed_by TEXT NOT NULL DEFAULT '',
+  ovulation_test TEXT NOT NULL DEFAULT 'none',
+  ovulation BOOLEAN NOT NULL DEFAULT 0,
+  period_end BOOLEAN NOT NULL DEFAULT 0
 );
 INSERT INTO %s SELECT * FROM %s;`
 
