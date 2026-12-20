@@ -42,6 +42,7 @@ var (
 	dayCandidateOnlyFields = map[string]string{
 		"CycleStart":  "an explicit cycle anchor is never an auto-filled neighbour",
 		"IsUncertain": "an uncertain anchor is never an auto-filled neighbour",
+		"PeriodEnd":   "an explicit period end is never an auto-filled neighbour",
 	}
 
 	// dayMirrorGateFields are read by both functions as the period gate rather
@@ -62,6 +63,8 @@ var dayManualSignalFixtures = map[string]models.DailyLog{
 	"BBT":             {BBT: new(36.5)},
 	"CervicalMucus":   {CervicalMucus: models.CervicalMucusEggWhite},
 	"PregnancyTest":   {PregnancyTest: models.PregnancyTestPositive},
+	"OvulationTest":   {OvulationTest: models.OvulationTestPeak},
+	"Ovulation":       {Ovulation: true},
 	"CycleFactorKeys": {CycleFactorKeys: []string{models.CycleFactorStress}},
 	"SymptomIDs":      {SymptomIDs: []uint{1}},
 	"Notes":           {Notes: "spotty"},

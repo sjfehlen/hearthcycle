@@ -114,6 +114,10 @@
       {{template "pregnancy_test_options" (dict "Messages" .Messages "SelectedPregnancyTest" .Log.PregnancyTest "Compact" true)}}
     </fieldset>
 
+    {{if .ShowOvulation}}
+    {{template "ovulation_fields" (dict "Messages" .Messages "SelectedOvulationTest" .Log.OvulationTest "Ovulation" .Log.Ovulation "Compact" true)}}
+    {{end}}
+
     {{if .ShowNotesField}}
     <details
       class="note-disclosure"
@@ -139,6 +143,12 @@
       <div id="calendar-save-status" class="save-status text-sm" aria-live="polite"></div>
     </div>
   </form>
+
+  {{if and .Log.IsPeriod .AllowPeriodEnd}}
+  <div class="pt-3">
+  {{template "period_end_form" (dict "Messages" .Messages "CSRFToken" .CSRFToken "DayFormAccount" .DayFormAccount "DateParam" .DateString "Source" "calendar" "Target" "#calendar-save-status" "Active" .Log.PeriodEnd)}}
+  </div>
+  {{end}}
 
   {{if .AllowManualCycleStart}}
   {{template "cycle_start_form" (dict
@@ -198,6 +208,9 @@
     {{if ne .Log.ChangedBy ""}}<p class="journal-muted text-xs" data-day-changed-by>{{printf (t .Messages "calendar.changed_by") .Log.ChangedBy}}</p>{{end}}
     <div class="flex flex-wrap items-center gap-3">
       <button type="button" class="btn-primary" hx-get="/calendar/day/{{.DateString}}?mode=edit" hx-target="#day-editor" hx-swap="innerHTML" data-day-editor-open="{{.DateString}}" data-action-weight="primary">{{t .Messages "calendar.edit_entry"}}</button>
+      {{if and .Log.IsPeriod .AllowPeriodEnd}}
+      {{template "period_end_form" (dict "Messages" .Messages "CSRFToken" .CSRFToken "DayFormAccount" .DayFormAccount "DateParam" .DateString "Source" "calendar" "Target" "#day-editor" "Active" .Log.PeriodEnd)}}
+      {{end}}
       {{if .AllowManualCycleStart}}
       {{template "cycle_start_form" (dict
         "Messages" .Messages

@@ -41,6 +41,9 @@ func newTemplateFuncMap() template.FuncMap {
 		"pregnancyTestLabel": func(messages map[string]string, value string) string {
 			return translateMessage(messages, services.PregnancyTestTranslationKey(value))
 		},
+		"ovulationTestLabel": func(messages map[string]string, value string) string {
+			return translateMessage(messages, services.OvulationTestTranslationKey(value))
+		},
 		"cycleFactorLabel": func(messages map[string]string, key string) string {
 			translationKey := services.DayCycleFactorTranslationKey(key)
 			if translationKey == "" {

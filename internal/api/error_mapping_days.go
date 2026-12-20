@@ -25,6 +25,10 @@ func mapDayUpsertError(err error) APIErrorSpec {
 	switch {
 	case errors.Is(err, services.ErrNoCycleStartOnDay):
 		return globalErrorSpec(fiber.StatusNotFound, APIErrorCategoryNotFound, "no cycle start on day")
+	case errors.Is(err, services.ErrNoPeriodEndOnDay):
+		return globalErrorSpec(fiber.StatusNotFound, APIErrorCategoryNotFound, "no period end on day")
+	case errors.Is(err, services.ErrPeriodEndDateInvalid):
+		return globalErrorSpec(fiber.StatusBadRequest, APIErrorCategoryValidation, "invalid period end day")
 	case errors.Is(err, services.ErrManualCycleStartDateInvalid):
 		return globalErrorSpec(fiber.StatusBadRequest, APIErrorCategoryValidation, "invalid cycle start day")
 	case errors.Is(err, services.ErrDayPregnancyTestDateInvalid):
@@ -47,6 +51,8 @@ func mapDayUpsertError(err error) APIErrorSpec {
 		return globalErrorSpec(fiber.StatusBadRequest, APIErrorCategoryValidation, "invalid cervical mucus value")
 	case errors.Is(err, services.ErrInvalidDayPregnancyTest):
 		return globalErrorSpec(fiber.StatusBadRequest, APIErrorCategoryValidation, "invalid pregnancy test value")
+	case errors.Is(err, services.ErrInvalidDayOvulationTest):
+		return globalErrorSpec(fiber.StatusBadRequest, APIErrorCategoryValidation, "invalid ovulation test value")
 	case errors.Is(err, services.ErrInvalidDayCycleFactors):
 		return globalErrorSpec(fiber.StatusBadRequest, APIErrorCategoryValidation, "invalid cycle factor values")
 	case errors.Is(err, services.ErrDayAutoFillLoadFailed),

@@ -88,6 +88,40 @@ func IsValidDayPregnancyTest(value string) bool {
 	}
 }
 
+// NormalizeDayOvulationTest folds an LH test result to its stored spelling;
+// anything unknown is "none" (no test recorded).
+func NormalizeDayOvulationTest(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case models.OvulationTestNegative:
+		return models.OvulationTestNegative
+	case models.OvulationTestPositive:
+		return models.OvulationTestPositive
+	case models.OvulationTestPeak:
+		return models.OvulationTestPeak
+	default:
+		return models.OvulationTestNone
+	}
+}
+
+func IsValidDayOvulationTest(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", models.OvulationTestNone, models.OvulationTestNegative, models.OvulationTestPositive, models.OvulationTestPeak:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsSurgeOvulationTest reports whether a result shows the LH surge.
+func IsSurgeOvulationTest(value string) bool {
+	switch NormalizeDayOvulationTest(value) {
+	case models.OvulationTestPositive, models.OvulationTestPeak:
+		return true
+	default:
+		return false
+	}
+}
+
 // IsValidDayBBT reports whether a basal body temperature value is acceptable
 // for storage. A nil pointer means "not measured" and is always valid; a
 // measured value is valid only inside the physiological range. There is no

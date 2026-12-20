@@ -59,6 +59,17 @@
         <label
           class="period-toggle"
           data-binary-toggle
+          data-active="{{if .TrackOvulation}}true{{else}}false{{end}}"
+          data-tracking-setting="track-ovulation">
+          <input type="checkbox" name="track_ovulation" value="true" data-binary-toggle-input {{if .TrackOvulation}}checked{{end}}>
+          <span class="period-toggle-copy settings-tracking-toggle-copy">
+            <span class="period-toggle-main"><span aria-hidden="true">{{template "icon" "egg"}}</span> {{t .Messages "settings.tracking.track_ovulation"}}</span>
+          </span>
+        </label>
+
+        <label
+          class="period-toggle"
+          data-binary-toggle
           data-active="{{if .ShowSexChip}}true{{else}}false{{end}}"
           data-tracking-setting="show-sex-chip">
           <input type="checkbox" name="show_sex_chip" value="true" data-binary-toggle-input {{if .ShowSexChip}}checked{{end}}>

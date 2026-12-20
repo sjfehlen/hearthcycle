@@ -31,6 +31,8 @@ type DayEntryInput struct {
 	BBT             *float64
 	CervicalMucus   string
 	PregnancyTest   string
+	OvulationTest   string
+	Ovulation       bool
 	CycleFactorKeys []string
 	Notes           string
 	SymptomIDs      []uint
@@ -52,6 +54,7 @@ type DayEntryInput struct {
 	PreserveSexActivity   bool
 	PreserveBBT           bool
 	PreserveCervicalMucus bool
+	PreserveOvulation     bool
 	PreserveCycleFactors  bool
 	PreserveNotes         bool
 }
@@ -168,6 +171,7 @@ func fetchLogByDate(ctx context.Context, find func(context.Context, uint, time.T
 			SexActivity:     models.SexActivityNone,
 			CervicalMucus:   models.CervicalMucusNone,
 			PregnancyTest:   models.PregnancyTestNone,
+			OvulationTest:   models.OvulationTestNone,
 			CycleFactorKeys: []string{},
 			SymptomIDs:      []uint{},
 		}, nil
@@ -175,6 +179,7 @@ func fetchLogByDate(ctx context.Context, find func(context.Context, uint, time.T
 	entry.SexActivity = NormalizeDaySexActivity(entry.SexActivity)
 	entry.CervicalMucus = NormalizeDayCervicalMucus(entry.CervicalMucus)
 	entry.PregnancyTest = NormalizeDayPregnancyTest(entry.PregnancyTest)
+	entry.OvulationTest = NormalizeDayOvulationTest(entry.OvulationTest)
 	entry.CycleFactorKeys, _ = NormalizeDayCycleFactorKeys(entry.CycleFactorKeys)
 	if !IsValidDayBBT(entry.BBT) {
 		entry.BBT = nil
@@ -242,6 +247,7 @@ func (service *DayService) UpsertDayEntry(ctx context.Context, userID uint, dayS
 		if !payload.IsPeriod {
 			entry.CycleStart = false
 			entry.IsUncertain = false
+			entry.PeriodEnd = false
 		}
 		entry.Flow = payload.Flow
 		entry.Mood = payload.Mood
@@ -249,6 +255,8 @@ func (service *DayService) UpsertDayEntry(ctx context.Context, userID uint, dayS
 		entry.BBT = payload.BBT
 		entry.CervicalMucus = payload.CervicalMucus
 		entry.PregnancyTest = payload.PregnancyTest
+		entry.OvulationTest = payload.OvulationTest
+		entry.Ovulation = payload.Ovulation
 		entry.CycleFactorKeys = payload.CycleFactorKeys
 		entry.SymptomIDs = payload.SymptomIDs
 		entry.Notes = payload.Notes
@@ -268,6 +276,8 @@ func (service *DayService) UpsertDayEntry(ctx context.Context, userID uint, dayS
 		BBT:             payload.BBT,
 		CervicalMucus:   payload.CervicalMucus,
 		PregnancyTest:   payload.PregnancyTest,
+		OvulationTest:   payload.OvulationTest,
+		Ovulation:       payload.Ovulation,
 		CycleFactorKeys: payload.CycleFactorKeys,
 		Notes:           payload.Notes,
 		SymptomIDs:      payload.SymptomIDs,
@@ -312,6 +322,10 @@ func mergePreservedDayEntryInput(existing models.DailyLog, payload DayEntryInput
 	if payload.PreserveCervicalMucus {
 		payload.CervicalMucus = NormalizeDayCervicalMucus(existing.CervicalMucus)
 	}
+	if payload.PreserveOvulation {
+		payload.OvulationTest = NormalizeDayOvulationTest(existing.OvulationTest)
+		payload.Ovulation = existing.Ovulation
+	}
 	if payload.PreserveCycleFactors {
 		normalized, _ := NormalizeDayCycleFactorKeys(existing.CycleFactorKeys)
 		payload.CycleFactorKeys = normalized
@@ -338,6 +352,8 @@ type DayEntryFields struct {
 	BBT             bool
 	CervicalMucus   bool
 	PregnancyTest   bool
+	OvulationTest   bool
+	Ovulation       bool
 	CycleFactorKeys bool
 	Notes           bool
 	SymptomIDs      bool
@@ -389,6 +405,12 @@ func mergeDayEntryPatch(existing models.DailyLog, patch DayEntryInput, fields Da
 	if !fields.PregnancyTest {
 		merged.PregnancyTest = NormalizeDayPregnancyTest(existing.PregnancyTest)
 	}
+	if !fields.OvulationTest {
+		merged.OvulationTest = NormalizeDayOvulationTest(existing.OvulationTest)
+	}
+	if !fields.Ovulation {
+		merged.Ovulation = existing.Ovulation
+	}
 	if !fields.CycleFactorKeys {
 		merged.CycleFactorKeys, _ = NormalizeDayCycleFactorKeys(existing.CycleFactorKeys)
 	}
@@ -437,6 +459,8 @@ func dayEntryPatchConflicts(existing models.DailyLog, written DayEntryInput, fie
 		conflicts(fields.BBT, base.Fields.BBT, func(a, b DayEntryInput) bool { return sameStoredDayBBT(a.BBT, b.BBT) }) ||
 		conflicts(fields.CervicalMucus, base.Fields.CervicalMucus, func(a, b DayEntryInput) bool { return a.CervicalMucus == b.CervicalMucus }) ||
 		conflicts(fields.PregnancyTest, base.Fields.PregnancyTest, func(a, b DayEntryInput) bool { return a.PregnancyTest == b.PregnancyTest }) ||
+		conflicts(fields.OvulationTest, base.Fields.OvulationTest, func(a, b DayEntryInput) bool { return a.OvulationTest == b.OvulationTest }) ||
+		conflicts(fields.Ovulation, base.Fields.Ovulation, func(a, b DayEntryInput) bool { return a.Ovulation == b.Ovulation }) ||
 		conflicts(fields.CycleFactorKeys, base.Fields.CycleFactorKeys, func(a, b DayEntryInput) bool { return slices.Equal(a.CycleFactorKeys, b.CycleFactorKeys) }) ||
 		conflicts(fields.Notes, base.Fields.Notes, func(a, b DayEntryInput) bool { return a.Notes == b.Notes }) ||
 		conflicts(fields.SymptomIDs, base.Fields.SymptomIDs, func(a, b DayEntryInput) bool { return sameDaySymptomIDSet(a.SymptomIDs, b.SymptomIDs) })
@@ -459,6 +483,8 @@ func dayLogFromEntryInput(input DayEntryInput) models.DailyLog {
 		BBT:             input.BBT,
 		CervicalMucus:   input.CervicalMucus,
 		PregnancyTest:   input.PregnancyTest,
+		OvulationTest:   input.OvulationTest,
+		Ovulation:       input.Ovulation,
 		CycleFactorKeys: input.CycleFactorKeys,
 		Notes:           input.Notes,
 		SymptomIDs:      input.SymptomIDs,
@@ -1009,6 +1035,8 @@ func (service *DayService) manualCycleStartPayload(ctx context.Context, userID u
 		BBT:             existingEntry.BBT,
 		CervicalMucus:   NormalizeDayCervicalMucus(existingEntry.CervicalMucus),
 		PregnancyTest:   NormalizeDayPregnancyTest(existingEntry.PregnancyTest),
+		OvulationTest:   NormalizeDayOvulationTest(existingEntry.OvulationTest),
+		Ovulation:       existingEntry.Ovulation,
 		CycleFactorKeys: append([]string{}, existingEntry.CycleFactorKeys...),
 		Notes:           existingEntry.Notes,
 		SymptomIDs:      symptomIDs,

@@ -82,6 +82,10 @@ func parseDayPayloadUnderPrefix(c fiber.Ctx, user *models.User, formBody bool, h
 			payload.CervicalMucus = strings.ToLower(strings.TrimSpace(formBodyValue(c, prefix+"cervical_mucus")))
 		}
 		payload.PregnancyTest = strings.ToLower(strings.TrimSpace(formBodyValue(c, prefix+"pregnancy_test")))
+		if !hidden.Ovulation {
+			payload.OvulationTest = strings.ToLower(strings.TrimSpace(formBodyValue(c, prefix+"ovulation_test")))
+			payload.Ovulation = services.ParseBoolLike(formBodyValue(c, prefix+"ovulation"))
+		}
 		if !hidden.Notes {
 			payload.Notes = strings.TrimSpace(formBodyValue(c, prefix+"notes"))
 		}
@@ -120,6 +124,7 @@ func parseDayPayloadUnderPrefix(c fiber.Ctx, user *models.User, formBody bool, h
 	payload.SexActivity = services.NormalizeDaySexActivity(payload.SexActivity)
 	payload.CervicalMucus = services.NormalizeDayCervicalMucus(payload.CervicalMucus)
 	payload.PregnancyTest = services.NormalizeDayPregnancyTest(payload.PregnancyTest)
+	payload.OvulationTest = services.NormalizeDayOvulationTest(payload.OvulationTest)
 	payload.Notes = strings.TrimSpace(payload.Notes)
 
 	return payload, nil
@@ -169,6 +174,8 @@ type dayPayloadPresence struct {
 	BBT             json.RawMessage `json:"bbt"`
 	CervicalMucus   json.RawMessage `json:"cervical_mucus"`
 	PregnancyTest   json.RawMessage `json:"pregnancy_test"`
+	OvulationTest   json.RawMessage `json:"ovulation_test"`
+	Ovulation       json.RawMessage `json:"ovulation"`
 	CycleFactorKeys json.RawMessage `json:"cycle_factor_keys"`
 	SymptomIDs      json.RawMessage `json:"symptom_ids"`
 	Notes           json.RawMessage `json:"notes"`
@@ -214,6 +221,8 @@ func parseDayPayloadFieldsUnderPrefix(c fiber.Ctx, formBody bool, hidden preserv
 			BBT:             presence.BBT != nil,
 			CervicalMucus:   presence.CervicalMucus != nil,
 			PregnancyTest:   presence.PregnancyTest != nil,
+			OvulationTest:   presence.OvulationTest != nil,
+			Ovulation:       presence.Ovulation != nil,
 			CycleFactorKeys: presence.CycleFactorKeys != nil,
 			SymptomIDs:      presence.SymptomIDs != nil,
 			Notes:           presence.Notes != nil,
@@ -229,6 +238,8 @@ func parseDayPayloadFieldsUnderPrefix(c fiber.Ctx, formBody bool, hidden preserv
 		BBT:             !hidden.BBT && formValuePresent(c, prefix+"bbt"),
 		CervicalMucus:   !hidden.CervicalMucus && formValuePresent(c, prefix+"cervical_mucus"),
 		PregnancyTest:   formValuePresent(c, prefix+"pregnancy_test"),
+		OvulationTest:   !hidden.Ovulation && formValuePresent(c, prefix+"ovulation_test"),
+		Ovulation:       !hidden.Ovulation && formValuePresent(c, prefix+"ovulation"),
 		CycleFactorKeys: !hidden.CycleFactors && postArgs.Has(prefix+"cycle_factor_keys"),
 		SymptomIDs:      postArgs.Has(prefix + "symptom_ids"),
 		Notes:           !hidden.Notes && formValuePresent(c, prefix+"notes"),

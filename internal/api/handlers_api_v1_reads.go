@@ -229,6 +229,7 @@ func (handler *Handler) GetCurrentUserSettings(c fiber.Ctx) error {
 		"tracking": fiber.Map{
 			"show_bbt":               visibility.ShowBBTField,
 			"show_cervical_mucus":    visibility.ShowCervicalMucus,
+			"show_ovulation":         visibility.ShowOvulation,
 			"show_sex_chip":          visibility.ShowSexChip,
 			"show_cycle_factors":     visibility.ShowCycleFactors,
 			"show_notes_field":       visibility.ShowNotesField,

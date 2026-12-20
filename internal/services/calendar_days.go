@@ -307,6 +307,10 @@ func appendCurrentBaselinePeriod(predictedPeriodMap map[string]bool, stats Cycle
 
 	cycleStart := CalendarDay(stats.LastPeriodStart, location)
 	periodLength := predictedPeriodLength(stats.AveragePeriodLength)
+	if !stats.CurrentPeriodEnd.IsZero() {
+		// The owner marked where this period ended: nothing is projected past it.
+		periodLength = CalendarDaysBetween(cycleStart, CalendarDay(stats.CurrentPeriodEnd, location)) + 1
+	}
 	if !ovulationDay.IsZero() {
 		if daysToOvulation := CalendarDaysBetween(cycleStart, CalendarDay(ovulationDay, location)); daysToOvulation < periodLength {
 			periodLength = daysToOvulation
@@ -553,7 +557,7 @@ func appendPredictedWindow(preFertileMap map[string]bool, fertilityEdgeMap map[s
 // applies (the other half is the recorded cycle anchor, a property of the
 // data, not of the owner).
 func CalendarCanDrawTentativeOvulation(user *models.User) bool {
-	return user != nil && user.TrackBBT
+	return user != nil && (user.TrackBBT || user.TrackOvulation)
 }
 
 func appendCurrentCycleBBTSignal(user *models.User, logs []models.DailyLog, stats CycleStats, now time.Time, ovulationMap map[string]bool, tentativeOvulationMap map[string]bool, location *time.Location) {

@@ -225,3 +225,38 @@
   <p class="journal-muted text-sm" data-pregnancy-test-empty{{if $recorded}} hidden{{end}}>{{t .Messages "dashboard.pregnancy_test.absent"}}</p>
 </div>
 {{end}}
+{{/* The ovulation fields: the day's LH (ovulation) test result and the owner's
+     own "I ovulated today" mark. Both sit behind the track_ovulation setting.
+     The checkbox precedes its hidden "false" twin because the server reads the
+     first value of a repeated field, so an un-ticked box still states false. */}}
+{{define "ovulation_test_option"}}
+<label class="choice-option" data-ovulation-test-option="{{.Value}}">
+  <input
+    type="radio"
+    name="ovulation_test"
+    value="{{.Value}}"
+    class="choice-input"
+    {{if eq .SelectedOvulationTest .Value}}checked{{end}}>
+  <span class="chip chip-stack{{if .Compact}} chip-sm{{end}}">
+    <span>{{ovulationTestLabel .Messages .Value}}</span>
+  </span>
+</label>
+{{end}}
+{{define "ovulation_fields"}}
+<fieldset class="space-y-2" data-ovulation-fields>
+  <legend class="field-label">{{t .Messages "dashboard.ovulation_test"}}</legend>
+  <div class="cervical-mucus-row{{if .Compact}} cervical-mucus-row-compact{{end}}">
+    {{template "ovulation_test_option" (dict "Messages" .Messages "SelectedOvulationTest" .SelectedOvulationTest "Value" "none" "Compact" .Compact)}}
+    {{template "ovulation_test_option" (dict "Messages" .Messages "SelectedOvulationTest" .SelectedOvulationTest "Value" "negative" "Compact" .Compact)}}
+    {{template "ovulation_test_option" (dict "Messages" .Messages "SelectedOvulationTest" .SelectedOvulationTest "Value" "positive" "Compact" .Compact)}}
+    {{template "ovulation_test_option" (dict "Messages" .Messages "SelectedOvulationTest" .SelectedOvulationTest "Value" "peak" "Compact" .Compact)}}
+  </div>
+  <label class="period-toggle" data-binary-toggle data-active="{{if .Ovulation}}true{{else}}false{{end}}">
+    <input type="checkbox" name="ovulation" value="true" data-binary-toggle-input data-ovulation-mark {{if .Ovulation}}checked{{end}}>
+    <span class="period-toggle-copy">
+      <span class="period-toggle-main"><span aria-hidden="true">{{template "icon" "egg"}}</span> {{t .Messages "dashboard.ovulation_mark"}}</span>
+    </span>
+  </label>
+  <input type="hidden" name="ovulation" value="false">
+</fieldset>
+{{end}}

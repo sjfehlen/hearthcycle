@@ -1052,5 +1052,18 @@
   "settings.change_webhook.save": "URL speichern",
   "settings.change_webhook.remove": "Änderungshinweise ausschalten",
   "settings.success.change_webhook_saved": "URL für Änderungsbenachrichtigungen gespeichert.",
-  "settings.success.change_webhook_removed": "Änderungsbenachrichtigungen ausgeschaltet."
+  "settings.success.change_webhook_removed": "Änderungsbenachrichtigungen ausgeschaltet.",
+  "settings.tracking.track_ovulation": "Eisprung erfassen (LH-Tests und Eisprungtag)",
+  "dashboard.ovulation_test": "Ovulationstest (LH)",
+  "dashboard.ovulation_test.none": "Nicht getestet",
+  "dashboard.ovulation_test.negative": "Negativ",
+  "dashboard.ovulation_test.positive": "Positiv",
+  "dashboard.ovulation_test.peak": "Höchstwert",
+  "dashboard.ovulation_mark": "Eisprung heute",
+  "dashboard.period_end_mark": "Letzter Tag der Periode",
+  "dashboard.period_end_undo": "Nicht der letzte Tag",
+  "dashboard.period_end_marked": "Letzter Tag der Periode",
+  "dashboard.error.invalid_ovulation_test": "Wähle einen gültigen Ovulationstest-Wert.",
+  "dashboard.error.no_period_end_on_day": "Dieser Tag ist nicht als letzter Tag einer Periode markiert.",
+  "dashboard.error.invalid_period_end_date": "Eine Periode kann nur an einem nicht zukünftigen Tag innerhalb einer begonnenen Periode enden."
 }

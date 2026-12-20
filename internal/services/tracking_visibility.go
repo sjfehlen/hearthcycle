@@ -31,6 +31,7 @@ type TrackingVisibility struct {
 	ShowNotesField    bool
 	ShowBBTField      bool
 	ShowCervicalMucus bool
+	ShowOvulation     bool
 }
 
 // TrackingHiddenColumns is the stored, inverted spelling of the same three
@@ -73,6 +74,7 @@ func TrackingVisibilityForUser(user *models.User) TrackingVisibility {
 	})
 	visibility.ShowBBTField = user.TrackBBT
 	visibility.ShowCervicalMucus = user.TrackCervicalMucus
+	visibility.ShowOvulation = user.TrackOvulation
 	return visibility
 }
 
@@ -124,4 +126,10 @@ func (visibility TrackingVisibility) BBTFieldHidden() bool {
 
 func (visibility TrackingVisibility) CervicalMucusHidden() bool {
 	return !visibility.ShowCervicalMucus
+}
+
+// OvulationHidden covers both ovulation fields: the LH test result and the
+// owner's own ovulation mark.
+func (visibility TrackingVisibility) OvulationHidden() bool {
+	return !visibility.ShowOvulation
 }

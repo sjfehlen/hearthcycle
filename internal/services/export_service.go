@@ -53,6 +53,9 @@ var exportCSVHeaders = []string{
 	"Pregnancy test",
 	"Cycle start",
 	"Uncertain",
+	"Ovulation test",
+	"Ovulation",
+	"Period end",
 }
 
 // exportSymptomColumnsByName maps a symptom's name onto the built-in KEY whose
@@ -179,6 +182,9 @@ type ExportJSONEntry struct {
 	BBT           *float64           `json:"bbt,omitempty"`
 	CervicalMucus string             `json:"cervical_mucus"`
 	PregnancyTest string             `json:"pregnancy_test"`
+	OvulationTest string             `json:"ovulation_test"`
+	Ovulation     bool               `json:"ovulation"`
+	PeriodEnd     bool               `json:"period_end"`
 	CycleFactors  []string           `json:"cycle_factors"`
 	Symptoms      ExportSymptomFlags `json:"symptoms"`
 	OtherSymptoms []string           `json:"other_symptoms"`
@@ -196,6 +202,9 @@ type ExportCSVRow struct {
 	BBT           *float64
 	CervicalMucus string
 	PregnancyTest string
+	OvulationTest string
+	Ovulation     bool
+	PeriodEnd     bool
 	CycleFactors  []string
 	Symptoms      ExportSymptomFlags
 	OtherSymptoms []string
@@ -315,6 +324,9 @@ func (service *ExportService) BuildJSONEntries(ctx context.Context, userID uint,
 			BBT:           normalizeExportBBT(logEntry.BBT),
 			CervicalMucus: NormalizeDayCervicalMucus(logEntry.CervicalMucus),
 			PregnancyTest: NormalizeDayPregnancyTest(logEntry.PregnancyTest),
+			OvulationTest: NormalizeDayOvulationTest(logEntry.OvulationTest),
+			Ovulation:     logEntry.Ovulation,
+			PeriodEnd:     logEntry.PeriodEnd,
 			CycleFactors:  normalizeExportCycleFactorKeys(logEntry.CycleFactorKeys),
 			Symptoms:      flags,
 			OtherSymptoms: other,
@@ -344,6 +356,9 @@ func (service *ExportService) BuildCSVRows(ctx context.Context, userID uint, fro
 			BBT:           normalizeExportBBT(logEntry.BBT),
 			CervicalMucus: csvCervicalMucusLabel(logEntry.CervicalMucus),
 			PregnancyTest: csvPregnancyTestLabel(logEntry.PregnancyTest),
+			OvulationTest: csvOvulationTestLabel(logEntry.OvulationTest),
+			Ovulation:     logEntry.Ovulation,
+			PeriodEnd:     logEntry.PeriodEnd,
 			CycleFactors:  csvCycleFactorLabels(logEntry.CycleFactorKeys),
 			Symptoms:      flags,
 			OtherSymptoms: other,
@@ -430,6 +445,9 @@ func (row ExportCSVRow) Columns() []string {
 		row.PregnancyTest,
 		csvYesNo(row.CycleStart),
 		csvYesNo(row.IsUncertain),
+		row.OvulationTest,
+		csvYesNo(row.Ovulation),
+		csvYesNo(row.PeriodEnd),
 	}
 }
 
@@ -585,6 +603,19 @@ func csvPregnancyTestLabel(value string) string {
 		return "Negative"
 	case models.PregnancyTestPositive:
 		return "Positive"
+	default:
+		return "None"
+	}
+}
+
+func csvOvulationTestLabel(value string) string {
+	switch NormalizeDayOvulationTest(value) {
+	case models.OvulationTestNegative:
+		return "Negative"
+	case models.OvulationTestPositive:
+		return "Positive"
+	case models.OvulationTestPeak:
+		return "Peak"
 	default:
 		return "None"
 	}

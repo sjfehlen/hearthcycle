@@ -1077,5 +1077,18 @@
   "settings.change_webhook.save": "Сохранить URL",
   "settings.change_webhook.remove": "Выключить уведомления",
   "settings.success.change_webhook_saved": "URL уведомлений об изменениях сохранён.",
-  "settings.success.change_webhook_removed": "Уведомления об изменениях выключены."
+  "settings.success.change_webhook_removed": "Уведомления об изменениях выключены.",
+  "settings.tracking.track_ovulation": "Отслеживать овуляцию (ЛГ-тесты и день овуляции)",
+  "dashboard.ovulation_test": "Тест на овуляцию (ЛГ)",
+  "dashboard.ovulation_test.none": "Не проводился",
+  "dashboard.ovulation_test.negative": "Отрицательный",
+  "dashboard.ovulation_test.positive": "Положительный",
+  "dashboard.ovulation_test.peak": "Пик",
+  "dashboard.ovulation_mark": "Овуляция в этот день",
+  "dashboard.period_end_mark": "Последний день месячных",
+  "dashboard.period_end_undo": "Не последний день",
+  "dashboard.period_end_marked": "Последний день месячных",
+  "dashboard.error.invalid_ovulation_test": "Выберите допустимый результат теста на овуляцию.",
+  "dashboard.error.no_period_end_on_day": "Этот день не отмечен как последний день месячных.",
+  "dashboard.error.invalid_period_end_date": "Месячные могут закончиться только в прошедший или сегодняшний день после их начала."
 }

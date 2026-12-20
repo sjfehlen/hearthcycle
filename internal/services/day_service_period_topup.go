@@ -190,6 +190,7 @@ func newAutoFilledPeriodEntry(userID uint, day time.Time, flow string) models.Da
 		SexActivity:     models.SexActivityNone,
 		CervicalMucus:   models.CervicalMucusNone,
 		PregnancyTest:   models.PregnancyTestNone,
+		OvulationTest:   models.OvulationTestNone,
 		CycleFactorKeys: []string{},
 		SymptomIDs:      []uint{},
 	}

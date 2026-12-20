@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"github.com/sjfehlen/hearthcycle/internal/httpx"
 	"log"
@@ -16,6 +17,8 @@ import (
 
 var (
 	cycleStartUnmarkMutation    = healthMutationKind{action: "health.cycle_start_unmark", target: "cycle_start"}
+	periodEndMarkMutation       = healthMutationKind{action: "health.period_end_mark", target: "period_end"}
+	periodEndUnmarkMutation     = healthMutationKind{action: "health.period_end_unmark", target: "period_end"}
 	changeWebhookSaveMutation   = healthMutationKind{action: "settings.change_webhook_update", target: "change_webhook"}
 	changeWebhookRemoveMutation = healthMutationKind{action: "settings.change_webhook_remove", target: "change_webhook"}
 )
@@ -143,6 +146,46 @@ func (handler *Handler) UnmarkCycleStart(c fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 	return c.JSON(fiber.Map{"ok": true})
+}
+
+// MarkPeriodEnd records the day as the last day of its period: the unlogged
+// days since the period started become period days, and the running period
+// ends here instead of at the configured length.
+func (handler *Handler) MarkPeriodEnd(c fiber.Ctx) error {
+	return handler.writePeriodEnd(c, periodEndMarkMutation, handler.dayService.MarkPeriodEnd)
+}
+
+// UnmarkPeriodEnd takes the period-end mark off a day. The days it filled stay.
+func (handler *Handler) UnmarkPeriodEnd(c fiber.Ctx) error {
+	return handler.writePeriodEnd(c, periodEndUnmarkMutation, handler.dayService.UnmarkPeriodEnd)
+}
+
+func (handler *Handler) writePeriodEnd(c fiber.Ctx, mutation healthMutationKind, write func(context.Context, uint, time.Time, time.Time, *time.Location) error) error {
+	user, ok := currentUser(c)
+	if !ok {
+		return handler.failMutation(c, mutation, unauthorizedErrorSpec())
+	}
+	location := handler.requestLocation(c)
+	day, err := services.ParseDayDate(c.Params("date"), location)
+	if err != nil {
+		return handler.failMutation(c, mutation, invalidDateErrorSpec())
+	}
+	if err := write(c.Context(), user.ID, day, handler.clockNow().In(location), location); err != nil {
+		return handler.failMutation(c, mutation, mapDayUpsertError(err))
+	}
+	handler.logMutationSuccess(c, mutation)
+	if isHTMX(c) {
+		c.Set("HX-Trigger", "calendar-day-updated")
+		c.Set("HX-Refresh", "true")
+		return c.SendStatus(fiber.StatusNoContent)
+	}
+	if acceptsJSON(c) || hasJSONBody(c) || c.Get(fiber.HeaderAuthorization) != "" {
+		return c.JSON(fiber.Map{"ok": true})
+	}
+	if dayFormSource(c) == "calendar" {
+		return redirectOrJSON(c, calendarDayPath(day))
+	}
+	return redirectOrJSON(c, "/dashboard")
 }
 
 type changeWebhookInput struct {

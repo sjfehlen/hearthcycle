@@ -163,7 +163,7 @@ func ConfirmedCurrentCycleOvulation(user *models.User, logs []models.DailyLog, s
 	//
 	// LastPeriodStart stays: it is a RECORDED cycle start and the detection
 	// series' own lower bound below, not a projection.
-	if user == nil || !user.TrackBBT || stats.LastPeriodStart.IsZero() {
+	if user == nil || !(user.TrackBBT || user.TrackOvulation) || stats.LastPeriodStart.IsZero() {
 		return time.Time{}, false
 	}
 
@@ -184,11 +184,27 @@ func ConfirmedCurrentCycleOvulation(user *models.User, logs []models.DailyLog, s
 		return time.Time{}, false
 	}
 
-	signal := inferBBTOvulationDate(logs, cycleStart, currentCycleDetectionBound(today, location), location)
-	if signal.IsZero() {
-		return time.Time{}, false
+	bound := currentCycleDetectionBound(today, location)
+	// The owner's own ovulation mark wins: it is what they recorded happened.
+	// A temperature shift comes next, then the LH surge. A surge names the day
+	// after it, which may be tomorrow: the test itself was taken today or
+	// earlier, so it is a recorded signal, not a projection.
+	if user.TrackOvulation {
+		if marked := inferMarkedOvulationDate(logs, cycleStart, bound, location); !marked.IsZero() {
+			return marked, true
+		}
 	}
-	return signal, true
+	if user.TrackBBT {
+		if signal := inferBBTOvulationDate(logs, cycleStart, bound, location); !signal.IsZero() {
+			return signal, true
+		}
+	}
+	if user.TrackOvulation {
+		if surge := inferLHOvulationDate(filterLogsNotAfter(logs, dateOnly(today)), cycleStart, AddCalendarDays(bound, 1, location), location); !surge.IsZero() {
+			return surge, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // ConfirmedOvulationSupersedes reports whether a PROJECTED ovulation day is one
@@ -228,11 +244,73 @@ func ConfirmedOvulationSupersedes(user *models.User, logs []models.DailyLog, sta
 }
 
 func inferObservedOvulationDate(logs []models.DailyLog, cycleStart time.Time, nextStart time.Time, location *time.Location) time.Time {
+	if marked := inferMarkedOvulationDate(logs, cycleStart, nextStart, location); !marked.IsZero() {
+		return marked
+	}
 	bbtDate := inferBBTOvulationDate(logs, cycleStart, nextStart, location)
 	if !bbtDate.IsZero() {
 		return bbtDate
 	}
+	if surge := inferLHOvulationDate(logs, cycleStart, nextStart, location); !surge.IsZero() {
+		return surge
+	}
 	return inferEggWhiteOvulationDate(logs, cycleStart, nextStart, location)
+}
+
+// inferMarkedOvulationDate is the first day in [cycleStart, seriesEnd) the
+// owner marked as the day they ovulated, or zero.
+func inferMarkedOvulationDate(logs []models.DailyLog, cycleStart time.Time, seriesEnd time.Time, location *time.Location) time.Time {
+	for _, logEntry := range sortDailyLogs(logs) {
+		if !logEntry.Ovulation {
+			continue
+		}
+		day := CalendarDay(logEntry.Date, location)
+		if day.Before(cycleStart) || !day.Before(seriesEnd) {
+			continue
+		}
+		return day
+	}
+	return time.Time{}
+}
+
+// inferLHOvulationDate estimates ovulation from the LH surge in
+// [cycleStart, nextStart): the day after the first peak result, or after the
+// first positive one when the cycle has no peak. Ovulation most often follows
+// the start of the surge within about a day and a half. Like the egg-white
+// estimate it is clamped to stay before the next cycle start, and it is
+// stepped on the UTC axis for the DST reason inferEggWhiteOvulationDate gives.
+func inferLHOvulationDate(logs []models.DailyLog, cycleStart time.Time, nextStart time.Time, location *time.Location) time.Time {
+	firstPeak := time.Time{}
+	firstPositive := time.Time{}
+	for _, logEntry := range sortDailyLogs(logs) {
+		day := CalendarDay(logEntry.Date, location)
+		if day.Before(cycleStart) || !day.Before(nextStart) {
+			continue
+		}
+		switch NormalizeDayOvulationTest(logEntry.OvulationTest) {
+		case models.OvulationTestPeak:
+			if firstPeak.IsZero() {
+				firstPeak = day
+			}
+		case models.OvulationTestPositive:
+			if firstPositive.IsZero() {
+				firstPositive = day
+			}
+		}
+	}
+	surgeDay := firstPeak
+	if surgeDay.IsZero() {
+		surgeDay = firstPositive
+	}
+	if surgeDay.IsZero() {
+		return surgeDay
+	}
+	surge := dateOnly(surgeDay)
+	estimated := surge.AddDate(0, 0, 1)
+	if CalendarDaysBetween(estimated, nextStart) <= 0 {
+		return surge
+	}
+	return estimated
 }
 
 // inferBBTOvulationDate reads the detection series over [cycleStart, seriesEnd)

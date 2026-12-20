@@ -26,23 +26,38 @@ const (
 	PregnancyTestNone     = "none"
 	PregnancyTestNegative = "negative"
 	PregnancyTestPositive = "positive"
+
+	// OvulationTest* are the results of an LH (ovulation) test. Peak is the
+	// highest reading a digital test shows; a plain strip records positive.
+	OvulationTestNone     = "none"
+	OvulationTestNegative = "negative"
+	OvulationTestPositive = "positive"
+	OvulationTestPeak     = "peak"
 )
 
 type DailyLog struct {
-	ID              uint      `gorm:"primaryKey"`
-	UserID          uint      `gorm:"not null;uniqueIndex:uidx_user_date"`
-	Date            time.Time `gorm:"type:date;not null;uniqueIndex:uidx_user_date"`
-	IsPeriod        bool      `gorm:"not null;default:false"`
-	CycleStart      bool      `gorm:"column:cycle_start;not null;default:false"`
-	IsUncertain     bool      `gorm:"column:is_uncertain;not null;default:false"`
-	Flow            string    `gorm:"not null;default:none"`
-	Mood            int       `gorm:"not null;default:0"`
-	SexActivity     string    `gorm:"column:sex_activity;not null;default:none"`
-	BBT             *float64  `gorm:"column:bbt"`
-	CervicalMucus   string    `gorm:"column:cervical_mucus;not null;default:none"`
-	PregnancyTest   string    `gorm:"column:pregnancy_test;not null;default:none"`
-	CycleFactorKeys []string  `gorm:"column:cycle_factor_keys;serializer:json"`
-	SymptomIDs      []uint    `gorm:"serializer:json"`
+	ID            uint      `gorm:"primaryKey"`
+	UserID        uint      `gorm:"not null;uniqueIndex:uidx_user_date"`
+	Date          time.Time `gorm:"type:date;not null;uniqueIndex:uidx_user_date"`
+	IsPeriod      bool      `gorm:"not null;default:false"`
+	CycleStart    bool      `gorm:"column:cycle_start;not null;default:false"`
+	IsUncertain   bool      `gorm:"column:is_uncertain;not null;default:false"`
+	Flow          string    `gorm:"not null;default:none"`
+	Mood          int       `gorm:"not null;default:0"`
+	SexActivity   string    `gorm:"column:sex_activity;not null;default:none"`
+	BBT           *float64  `gorm:"column:bbt"`
+	CervicalMucus string    `gorm:"column:cervical_mucus;not null;default:none"`
+	PregnancyTest string    `gorm:"column:pregnancy_test;not null;default:none"`
+	OvulationTest string    `gorm:"column:ovulation_test;not null;default:none"`
+	// Ovulation marks the day the owner records as the day they ovulated.
+	Ovulation bool `gorm:"column:ovulation;not null;default:false"`
+	// PeriodEnd marks the last bleeding day of a period. Like CycleStart it is
+	// a mark rather than a field a day write states: POST/DELETE
+	// /days/{d}/period-end set and clear it, and a write that stops the day
+	// being a period day clears it.
+	PeriodEnd       bool     `gorm:"column:period_end;not null;default:false"`
+	CycleFactorKeys []string `gorm:"column:cycle_factor_keys;serializer:json"`
+	SymptomIDs      []uint   `gorm:"serializer:json"`
 	Notes           string
 	// ChangedBy names who last changed the day through the API: the X-Source
 	// label the client sent, or the key's name. Empty for a web-app change.

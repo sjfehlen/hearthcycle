@@ -171,6 +171,7 @@ type plannedImportDay struct {
 	input       DayEntryInput
 	cycleStart  bool
 	isUncertain bool
+	periodEnd   bool
 	flags       ExportSymptomFlags
 	otherNames  []string
 }
@@ -267,6 +268,7 @@ func (service *ImportService) planEntries(entries []ExportJSONEntry, location *t
 			input:       input,
 			cycleStart:  entry.CycleStart && input.IsPeriod,
 			isUncertain: entry.IsUncertain && input.IsPeriod,
+			periodEnd:   entry.PeriodEnd && input.IsPeriod,
 			flags:       entry.Symptoms,
 			otherNames:  entry.OtherSymptoms,
 		})
@@ -308,6 +310,8 @@ func normalizeImportEntryInput(entry ExportJSONEntry) DayEntryInput {
 		BBT:             normalizeStoredDayBBT(normalizeExportBBT(entry.BBT)),
 		CervicalMucus:   NormalizeDayCervicalMucus(entry.CervicalMucus),
 		PregnancyTest:   NormalizeDayPregnancyTest(entry.PregnancyTest),
+		OvulationTest:   NormalizeDayOvulationTest(entry.OvulationTest),
+		Ovulation:       entry.Ovulation,
 		CycleFactorKeys: cycleFactors,
 		Notes:           TrimDayNotes(entry.Notes),
 	}
@@ -408,6 +412,9 @@ func (service *ImportService) writeDays(ctx context.Context, userID uint, planne
 				BBT:             day.input.BBT,
 				CervicalMucus:   day.input.CervicalMucus,
 				PregnancyTest:   day.input.PregnancyTest,
+				OvulationTest:   day.input.OvulationTest,
+				Ovulation:       day.input.Ovulation,
+				PeriodEnd:       day.periodEnd,
 				CycleFactorKeys: day.input.CycleFactorKeys,
 				SymptomIDs:      symptomIDs,
 				Notes:           day.input.Notes,

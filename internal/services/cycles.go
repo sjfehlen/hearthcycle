@@ -52,12 +52,21 @@ type CycleStats struct {
 	// writer; on stats that have not been published it is always false and
 	// means nothing.
 	CycleDataStale bool `json:"cycle_data_stale"`
+
+	// CurrentPeriodEnd is the day the owner marked as the last day of the
+	// running cycle's period (DailyLog.PeriodEnd), or zero when they marked
+	// none. The calendar stops the projected period band there.
+	CurrentPeriodEnd time.Time `json:"-"`
 }
 
 type detectedCycle struct {
 	Start        time.Time
 	End          time.Time
 	PeriodLength int
+	// PeriodEnd is the day the owner marked as the last day of this cycle's
+	// period, or zero. A marked end stops the period-length count there and
+	// ends a running period early (runningPeriodHasEnded).
+	PeriodEnd time.Time
 }
 
 const (
@@ -119,6 +128,7 @@ func buildCycleStats(logs []models.DailyLog, now time.Time, ctx BoundaryContext,
 		}
 	}
 	stats.LastPeriodStart = starts[len(starts)-1]
+	stats.CurrentPeriodEnd = cycles[len(cycles)-1].PeriodEnd
 	stats.LutealPhase = defaultLutealPhaseDays
 	applyPredictedCycleStats(&stats)
 
@@ -306,6 +316,10 @@ func runningPeriodHasEnded(cycles []detectedCycle, rule runningPeriodRule) bool 
 		return true
 	}
 	running := cycles[len(cycles)-1]
+	if !running.PeriodEnd.IsZero() {
+		// The owner said where it ended.
+		return true
+	}
 	return CalendarDaysBetween(running.Start, rule.today) >= rule.periodLength
 }
 
@@ -441,6 +455,10 @@ func resolveCyclePhase(stats CycleStats, logs []models.DailyLog, today time.Time
 			periodLength = models.DefaultPeriodLength
 		}
 		periodEnd := AddCalendarDays(stats.LastPeriodStart, periodLength-1, opts.location)
+		// A period the owner marked as ended stops on that day.
+		if !stats.CurrentPeriodEnd.IsZero() {
+			periodEnd = CalendarDay(stats.CurrentPeriodEnd, opts.location)
+		}
 		// The band above is a PROJECTION of the average period length, and the
 		// lines below read stats.OvulationDate to call that same day
 		// "ovulation" — so a band long enough to swallow the published
@@ -577,8 +595,12 @@ func buildCycles(starts []time.Time, logs []models.DailyLog) []detectedCycle {
 	}
 
 	isPeriodByDate := make(map[time.Time]bool, len(logs))
+	isPeriodEndByDate := make(map[time.Time]bool)
 	for _, log := range logs {
 		isPeriodByDate[dateOnly(log.Date)] = log.IsPeriod
+		if log.IsPeriod && log.PeriodEnd {
+			isPeriodEndByDate[dateOnly(log.Date)] = true
+		}
 	}
 
 	cycles := make([]detectedCycle, 0, len(starts))
@@ -589,17 +611,23 @@ func buildCycles(starts []time.Time, logs []models.DailyLog) []detectedCycle {
 		}
 
 		periodLength := 0
+		periodEnd := time.Time{}
 		for day := start; !day.After(start.AddDate(0, 0, 10)); day = day.AddDate(0, 0, 1) {
 			if !isPeriodByDate[dateOnly(day)] {
 				break
 			}
 			periodLength++
+			if isPeriodEndByDate[dateOnly(day)] {
+				periodEnd = dateOnly(day)
+				break
+			}
 		}
 
 		cycles = append(cycles, detectedCycle{
 			Start:        start,
 			End:          end,
 			PeriodLength: periodLength,
+			PeriodEnd:    periodEnd,
 		})
 	}
 

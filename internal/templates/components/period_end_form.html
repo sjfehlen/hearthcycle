@@ -1,0 +1,34 @@
+{{/* period_end_form marks a period day as the last day of its period, or takes
+     that mark back. Marking fills the unlogged days since the period started
+     and ends the running period on this day instead of at the configured
+     length.
+
+     Parameters (dict):
+       Messages, CSRFToken, DayFormAccount — page context.
+       DateParam — the ISO day the control acts on.
+       Source    — "dashboard" or "calendar", for the no-JS redirect.
+       Target    — hx-target of the surface's status container.
+       Active    — whether the day already carries the period-end mark. */}}
+{{define "period_end_form"}}
+<form
+  action="/api/v1/days/{{.DateParam}}/period-end?source={{.Source}}"
+  method="post"
+{{- if .Active}}
+  hx-delete="/api/v1/days/{{.DateParam}}/period-end?source={{.Source}}"
+{{- else}}
+  hx-post="/api/v1/days/{{.DateParam}}/period-end?source={{.Source}}"
+{{- end}}
+  hx-target="{{.Target}}"
+  hx-swap="innerHTML"
+  data-period-end-form
+  data-period-end-date="{{.DateParam}}">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <input type="hidden" name="day_form_account" value="{{.DayFormAccount}}">
+  {{- if .Active}}
+  <input type="hidden" name="_method" value="DELETE">
+  <button type="submit" class="btn-secondary" data-period-end-button data-action-weight="secondary">{{t .Messages "dashboard.period_end_undo"}}</button>
+  {{- else}}
+  <button type="submit" class="btn-secondary" data-period-end-button data-action-weight="secondary">{{t .Messages "dashboard.period_end_mark"}}</button>
+  {{- end}}
+</form>
+{{end}}

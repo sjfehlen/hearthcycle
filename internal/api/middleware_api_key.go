@@ -77,6 +77,8 @@ var apiKeyRoutes = []apiKeyRoute{
 	{method: fiber.MethodHead, segments: []string{"api", "v1", "days", ":date"}, minScope: services.APIKeyScopeRead},
 	{method: fiber.MethodPost, segments: []string{"api", "v1", "days", ":date", "cycle-start"}, minScope: services.APIKeyScopePeriod},
 	{method: fiber.MethodDelete, segments: []string{"api", "v1", "days", ":date", "cycle-start"}, minScope: services.APIKeyScopePeriod},
+	{method: fiber.MethodPost, segments: []string{"api", "v1", "days", ":date", "period-end"}, minScope: services.APIKeyScopePeriod},
+	{method: fiber.MethodDelete, segments: []string{"api", "v1", "days", ":date", "period-end"}, minScope: services.APIKeyScopePeriod},
 	{method: fiber.MethodPatch, segments: []string{"api", "v1", "days", ":date"}, minScope: services.APIKeyScopePeriod},
 	{method: fiber.MethodPut, segments: []string{"api", "v1", "days", ":date"}, minScope: services.APIKeyScopeLog},
 	{method: fiber.MethodDelete, segments: []string{"api", "v1", "days", ":date"}, minScope: services.APIKeyScopeLog},

@@ -1052,5 +1052,18 @@
   "settings.change_webhook.save": "Enregistrer l'URL",
   "settings.change_webhook.remove": "Désactiver les notifications",
   "settings.success.change_webhook_saved": "URL des notifications de modification enregistrée.",
-  "settings.success.change_webhook_removed": "Notifications de modification désactivées."
+  "settings.success.change_webhook_removed": "Notifications de modification désactivées.",
+  "settings.tracking.track_ovulation": "Suivre l'ovulation (tests LH et jour d'ovulation)",
+  "dashboard.ovulation_test": "Test d'ovulation (LH)",
+  "dashboard.ovulation_test.none": "Pas de test",
+  "dashboard.ovulation_test.negative": "Négatif",
+  "dashboard.ovulation_test.positive": "Positif",
+  "dashboard.ovulation_test.peak": "Pic",
+  "dashboard.ovulation_mark": "J'ai ovulé ce jour",
+  "dashboard.period_end_mark": "Dernier jour des règles",
+  "dashboard.period_end_undo": "Ce n'est pas le dernier jour",
+  "dashboard.period_end_marked": "Dernier jour des règles",
+  "dashboard.error.invalid_ovulation_test": "Sélectionnez une valeur de test d'ovulation valide.",
+  "dashboard.error.no_period_end_on_day": "Ce jour n'est pas marqué comme dernier jour des règles.",
+  "dashboard.error.invalid_period_end_date": "Les règles ne peuvent se terminer qu'un jour non futur, au sein de règles déjà commencées."
 }

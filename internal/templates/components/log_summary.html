@@ -52,7 +52,7 @@
     </ul>
   </div>
 
-  {{if or (ne .Log.SexActivity "none") (hasBBT .Log.BBT) (ne .Log.CervicalMucus "none") (ne .Log.PregnancyTest "none")}}
+  {{if or (ne .Log.SexActivity "none") (hasBBT .Log.BBT) (ne .Log.CervicalMucus "none") (ne .Log.PregnancyTest "none") (and (ne .Log.OvulationTest "none") (ne .Log.OvulationTest "")) .Log.Ovulation .Log.PeriodEnd}}
   <div class="grid gap-3 sm:grid-cols-2">
     {{if ne .Log.SexActivity "none"}}
     <p><span class="journal-muted">{{t .Messages "dashboard.sex"}}:</span> {{sexActivityLabel .Messages .Log.SexActivity}}</p>
@@ -65,6 +65,15 @@
     {{end}}
     {{if ne .Log.PregnancyTest "none"}}
     <p><span class="journal-muted">{{t .Messages "dashboard.pregnancy_test"}}:</span> {{pregnancyTestLabel .Messages .Log.PregnancyTest}}</p>
+    {{end}}
+    {{if and (ne .Log.OvulationTest "none") (ne .Log.OvulationTest "")}}
+    <p><span class="journal-muted">{{t .Messages "dashboard.ovulation_test"}}:</span> {{ovulationTestLabel .Messages .Log.OvulationTest}}</p>
+    {{end}}
+    {{if .Log.Ovulation}}
+    <p>{{t .Messages "dashboard.ovulation_mark"}}</p>
+    {{end}}
+    {{if .Log.PeriodEnd}}
+    <p>{{t .Messages "dashboard.period_end_marked"}}</p>
     {{end}}
   </div>
   {{end}}

@@ -477,6 +477,7 @@ components:
           type: string
           enum: [c, f]
         track_cervical_mucus: { type: boolean }
+        track_ovulation: { type: boolean }
         hide_sex_chip: { type: boolean }
         hide_cycle_factors: { type: boolean }
         hide_notes_field: { type: boolean }
@@ -974,6 +975,7 @@ components:
           properties:
             show_bbt: { type: boolean }
             show_cervical_mucus: { type: boolean }
+            show_ovulation: { type: boolean }
             show_sex_chip: { type: boolean }
             show_cycle_factors: { type: boolean }
             show_notes_field: { type: boolean }
@@ -1284,6 +1286,8 @@ components:
         base_bbt: { type: [number, 'null'] }
         base_cervical_mucus: { type: string }
         base_pregnancy_test: { type: string }
+        base_ovulation_test: { type: string }
+        base_ovulation: { type: boolean }
         base_cycle_factor_keys: { type: array, items: { type: string } }
         base_symptom_ids: { type: array, items: { type: integer, minimum: 0 } }
         base_notes: { type: string }
@@ -1341,6 +1345,15 @@ components:
           type: string
           enum: [none, negative, positive]
           default: none
+        ovulation_test:
+          type: string
+          enum: [none, negative, positive, peak]
+          default: none
+          description: The day's LH (ovulation) test result.
+        ovulation:
+          type: boolean
+          default: false
+          description: The owner records this day as the day they ovulated.
         cycle_factor_keys:
           type: array
           items: { type: string }
@@ -1398,6 +1411,18 @@ components:
         pregnancy_test:
           type: string
           enum: [none, negative, positive]
+        ovulation_test:
+          type: string
+          enum: [none, negative, positive, peak]
+          description: The day's LH (ovulation) test result.
+        ovulation:
+          type: boolean
+          description: The owner recorded this day as the day they ovulated.
+        period_end:
+          type: boolean
+          description: >-
+            The day is marked as the last day of its period
+            (`POST /api/v1/days/{date}/period-end`).
         cycle_factor_keys:
           type: array
           items: { type: string }
@@ -1845,6 +1870,11 @@ components:
         pregnancy_test:
           type: string
           enum: [none, negative, positive]
+        ovulation_test:
+          type: string
+          enum: [none, negative, positive, peak]
+        ovulation: { type: boolean }
+        period_end: { type: boolean }
         cycle_factors:
           type: array
           items: { type: string }
@@ -2062,6 +2092,7 @@ components:
           type: string
           enum: [c, f]
         track_cervical_mucus: { type: boolean }
+        track_ovulation: { type: boolean }
         hide_sex_chip: { type: boolean }
         hide_cycle_factors: { type: boolean }
         hide_notes_field: { type: boolean }
@@ -3394,6 +3425,89 @@ paths:
               example:
                 error: "no cycle start on day"
                 error_detail: { key: "no cycle start on day", category: "not_found", target: "global" }
+        '500':
+          description: The write failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/days/{date}/period-end:
+    post:
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: period
+      tags: [days]
+      summary: Mark the day as the last day of its period (owner only).
+      description: |
+        Every day from the start of the period the date belongs to through the date
+        becomes a period day: a day without a record gets a period record carrying the
+        flow of the period day before it, and a saved non-period day is ticked. The date
+        carries `period_end: true` afterwards and any later end mark in the same period
+        is cleared. The running period then ends on this day instead of at the
+        configured period length, and the period's length is counted up to it.
+      parameters:
+        - $ref: '#/components/parameters/DateParam'
+      responses:
+        '200':
+          description: Period end marked.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OkResponse' }
+        '400':
+          description: |
+            The date is in the future, or no period that has started reaches it (no
+            cycle start on or up to 10 days before it).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              example:
+                error: "invalid period end day"
+                error_detail: { key: "invalid period end day", category: "validation", target: "global" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500':
+          description: The write failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+    delete:
+      security:
+        - sessionCookie: []
+          csrfToken: []
+        - apiKey: []
+      x-api-key-scope: period
+      tags: [days]
+      summary: Remove the period-end mark from a day (owner only).
+      description: |
+        The inverse of `POST`: clears the mark. The period days the mark filled in stay.
+      parameters:
+        - $ref: '#/components/parameters/DateParam'
+      responses:
+        '200':
+          description: Period end removed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OkResponse' }
+        '400':
+          description: The date is invalid.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: The day carries no period-end mark.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              example:
+                error: "no period end on day"
+                error_detail: { key: "no period end on day", category: "not_found", target: "global" }
         '500':
           description: The write failed.
           content:

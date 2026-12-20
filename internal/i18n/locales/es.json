@@ -1052,5 +1052,18 @@
   "settings.change_webhook.save": "Guardar URL",
   "settings.change_webhook.remove": "Desactivar avisos de cambios",
   "settings.success.change_webhook_saved": "URL de avisos de cambios guardada.",
-  "settings.success.change_webhook_removed": "Avisos de cambios desactivados."
+  "settings.success.change_webhook_removed": "Avisos de cambios desactivados.",
+  "settings.tracking.track_ovulation": "Registrar la ovulación (pruebas de LH y día de ovulación)",
+  "dashboard.ovulation_test": "Prueba de ovulación (LH)",
+  "dashboard.ovulation_test.none": "Sin prueba",
+  "dashboard.ovulation_test.negative": "Negativo",
+  "dashboard.ovulation_test.positive": "Positivo",
+  "dashboard.ovulation_test.peak": "Pico",
+  "dashboard.ovulation_mark": "Ovulé hoy",
+  "dashboard.period_end_mark": "Último día del periodo",
+  "dashboard.period_end_undo": "No es el último día",
+  "dashboard.period_end_marked": "Último día del periodo",
+  "dashboard.error.invalid_ovulation_test": "Selecciona un valor válido de prueba de ovulación.",
+  "dashboard.error.no_period_end_on_day": "Este día no está marcado como el último día de un periodo.",
+  "dashboard.error.invalid_period_end_date": "Un periodo solo puede terminar en un día que no sea futuro, dentro de un periodo ya iniciado."
 }

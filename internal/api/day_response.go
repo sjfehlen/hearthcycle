@@ -25,6 +25,9 @@ type dayResponse struct {
 	BBT             *float64  `json:"bbt,omitempty"`
 	CervicalMucus   string    `json:"cervical_mucus"`
 	PregnancyTest   string    `json:"pregnancy_test"`
+	OvulationTest   string    `json:"ovulation_test"`
+	Ovulation       bool      `json:"ovulation"`
+	PeriodEnd       bool      `json:"period_end"`
 	CycleFactorKeys []string  `json:"cycle_factor_keys"`
 	SymptomIDs      []uint    `json:"symptom_ids"`
 	Notes           string    `json:"notes"`
@@ -51,6 +54,9 @@ func newDayResponse(entry models.DailyLog) dayResponse {
 		BBT:             entry.BBT,
 		CervicalMucus:   entry.CervicalMucus,
 		PregnancyTest:   entry.PregnancyTest,
+		OvulationTest:   services.NormalizeDayOvulationTest(entry.OvulationTest),
+		Ovulation:       entry.Ovulation,
+		PeriodEnd:       entry.PeriodEnd,
 		CycleFactorKeys: entry.CycleFactorKeys,
 		SymptomIDs:      entry.SymptomIDs,
 		Notes:           entry.Notes,

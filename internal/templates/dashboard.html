@@ -71,6 +71,9 @@
         {{range .Overview.Week}}{{if .IsToday}}
         <a href="/calendar?month={{printf "%.7s" .ISODate}}&day={{.ISODate}}&edit=1" class="dashboard-hero-action dashboard-hero-action-period">{{t $.Messages "dashboard.hero.edit_period"}}</a>
         {{end}}{{end}}
+        {{if $.IsOwner}}
+        {{template "period_end_form" (dict "Messages" $.Messages "CSRFToken" $.CSRFToken "DayFormAccount" $.DayFormAccount "DateParam" $.Today "Source" "dashboard" "Target" "#save-status" "Active" $.TodayEntry.PeriodEnd)}}
+        {{end}}
       </div>
     </div>
     {{else}}
@@ -584,6 +587,10 @@
               <legend class="field-label">{{t .Messages "dashboard.pregnancy_test"}}</legend>
               {{template "pregnancy_test_options" (dict "Messages" .Messages "SelectedPregnancyTest" .TodayEntry.PregnancyTest "Compact" false)}}
             </fieldset>
+
+            {{if .ShowOvulation}}
+            {{template "ovulation_fields" (dict "Messages" .Messages "SelectedOvulationTest" .TodayEntry.OvulationTest "Ovulation" .TodayEntry.Ovulation "Compact" false)}}
+            {{end}}
 
             {{if and .ShowBBTField (not .ShowBBTInVisibleTier)}}
             {{template "temperature_input_field" $bbtField}}

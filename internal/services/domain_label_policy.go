@@ -121,3 +121,17 @@ func PhaseIcon(phase string) string {
 		return "sparkle"
 	}
 }
+
+// OvulationTestTranslationKey names the label of an LH test result.
+func OvulationTestTranslationKey(value string) string {
+	switch NormalizeDayOvulationTest(value) {
+	case models.OvulationTestNegative:
+		return "dashboard.ovulation_test.negative"
+	case models.OvulationTestPositive:
+		return "dashboard.ovulation_test.positive"
+	case models.OvulationTestPeak:
+		return "dashboard.ovulation_test.peak"
+	default:
+		return "dashboard.ovulation_test.none"
+	}
+}

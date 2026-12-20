@@ -160,6 +160,8 @@ func registerV1APIRoutes(app *fiber.App, handler *Handler) {
 	days.Delete("/:date", handler.OwnerOnly, handler.RefuseDayFormFromAnotherAccount(dayDeleteMutation), handler.DeleteDay)
 	days.Post("/:date/cycle-start", handler.OwnerOnly, handler.RefuseDayFormFromAnotherAccount(cycleStartMarkMutation), handler.MarkCycleStart)
 	days.Delete("/:date/cycle-start", handler.OwnerOnly, handler.RefuseDayFormFromAnotherAccount(cycleStartUnmarkMutation), handler.UnmarkCycleStart)
+	days.Post("/:date/period-end", handler.OwnerOnly, handler.RefuseDayFormFromAnotherAccount(periodEndMarkMutation), handler.MarkPeriodEnd)
+	days.Delete("/:date/period-end", handler.OwnerOnly, handler.RefuseDayFormFromAnotherAccount(periodEndUnmarkMutation), handler.UnmarkPeriodEnd)
 
 	symptoms := v1.Group("/symptoms", handler.AuthRequired)
 	symptoms.Get("", handler.OwnerOnly, handler.GetSymptoms)

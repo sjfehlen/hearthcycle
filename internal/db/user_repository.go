@@ -1642,6 +1642,7 @@ func bareOnboardingPeriodDay(userID uint, day time.Time, createdAt time.Time) mo
 		SexActivity:   models.SexActivityNone,
 		CervicalMucus: models.CervicalMucusNone,
 		PregnancyTest: models.PregnancyTestNone,
+		OvulationTest: models.OvulationTestNone,
 		SymptomIDs:    []uint{},
 	}
 }
@@ -1659,6 +1660,7 @@ func (repo *UserRepository) LoadSettingsByID(ctx context.Context, userID uint) (
 			"track_bbt",
 			"temperature_unit",
 			"track_cervical_mucus",
+			"track_ovulation",
 			"hide_sex_chip",
 			"hide_cycle_factors",
 			"hide_notes_field",
@@ -1782,6 +1784,7 @@ func (repo *UserRepository) ClearAllDataAndResetSettings(ctx context.Context, us
 			"track_bbt":                       false,
 			"temperature_unit":                "c",
 			"track_cervical_mucus":            false,
+			"track_ovulation":                 false,
 			"hide_sex_chip":                   false,
 			"hide_cycle_factors":              false,
 			"hide_notes_field":                false,

@@ -252,6 +252,12 @@ func DayHasData(entry models.DailyLog) bool {
 	if NormalizeDayPregnancyTest(entry.PregnancyTest) != models.PregnancyTestNone {
 		return true
 	}
+	if NormalizeDayOvulationTest(entry.OvulationTest) != models.OvulationTestNone {
+		return true
+	}
+	if entry.Ovulation {
+		return true
+	}
 	if len(DayCycleFactorKeySet(entry.CycleFactorKeys)) > 0 {
 		return true
 	}
@@ -296,7 +302,7 @@ func comparableDayFlow(flow string) string {
 // CycleStart and IsUncertain are the only asymmetry, each carried in that
 // barrier's exception set with the reason above.
 func IsAutoFilledPeriodCandidate(entry models.DailyLog, propagatedFlow string) bool {
-	if !entry.IsPeriod || entry.CycleStart || entry.IsUncertain {
+	if !entry.IsPeriod || entry.CycleStart || entry.IsUncertain || entry.PeriodEnd {
 		return false
 	}
 	if flow := comparableDayFlow(entry.Flow); flow != "" && flow != models.FlowNone && flow != comparableDayFlow(propagatedFlow) {
@@ -315,6 +321,12 @@ func IsAutoFilledPeriodCandidate(entry models.DailyLog, propagatedFlow string) b
 		return false
 	}
 	if NormalizeDayPregnancyTest(entry.PregnancyTest) != models.PregnancyTestNone {
+		return false
+	}
+	if NormalizeDayOvulationTest(entry.OvulationTest) != models.OvulationTestNone {
+		return false
+	}
+	if entry.Ovulation {
 		return false
 	}
 	if len(DayCycleFactorKeySet(entry.CycleFactorKeys)) > 0 {

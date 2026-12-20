@@ -38,6 +38,7 @@ type preservedDayFields struct {
 	SexActivity   bool
 	BBT           bool
 	CervicalMucus bool
+	Ovulation     bool
 	CycleFactors  bool
 	Notes         bool
 }
@@ -66,6 +67,7 @@ func hiddenDayFields(user *models.User, formBody bool) preservedDayFields {
 		SexActivity:   visibility.SexChipHidden(),
 		BBT:           visibility.BBTFieldHidden(),
 		CervicalMucus: visibility.CervicalMucusHidden(),
+		Ovulation:     visibility.OvulationHidden(),
 		CycleFactors:  visibility.CycleFactorsHidden(),
 		Notes:         visibility.NotesFieldHidden(),
 	}
@@ -213,12 +215,15 @@ func buildUpsertDayEntryInput(payload dayPayload, cleanSymptomIDs []uint, hidden
 		BBT:                   payload.BBT,
 		CervicalMucus:         payload.CervicalMucus,
 		PregnancyTest:         payload.PregnancyTest,
+		OvulationTest:         payload.OvulationTest,
+		Ovulation:             payload.Ovulation,
 		CycleFactorKeys:       payload.CycleFactorKeys,
 		Notes:                 payload.Notes,
 		SymptomIDs:            cleanSymptomIDs,
 		PreserveSexActivity:   hidden.SexActivity,
 		PreserveBBT:           hidden.BBT,
 		PreserveCervicalMucus: hidden.CervicalMucus,
+		PreserveOvulation:     hidden.Ovulation,
 		PreserveCycleFactors:  hidden.CycleFactors,
 		PreserveNotes:         hidden.Notes,
 	}
